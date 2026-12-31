@@ -973,7 +973,7 @@ impl Studio {
             pill_w,
             36.0,
         );
-        if pill.left() > badge.right() + 16.0 {
+        if pill.left() > brand_x + 126.0 {
             style::glass(ui.painter(), pill, 18);
             let dot = pos2(pill.left() + 19.0, pill.center().y);
             ui.painter().circle_filled(
