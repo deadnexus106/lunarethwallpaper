@@ -64,7 +64,7 @@ Name: "{autodesktop}\Lunareth"; Filename: "{app}\lunareth-studio.exe"; WorkingDi
 
 [Run]
 Filename: "{app}\lunareth-daemon.exe"; Parameters: "--enable-startup"; Tasks: startup; Flags: runhidden waituntilterminated; Check: ShouldConfigureStartup
-Filename: "{app}\lunareth-daemon.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent
+Filename: "{app}\lunareth-daemon.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: ShouldRelaunchStudio
 Filename: "{app}\lunareth-studio.exe"; Description: "Launch Lunareth"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
 Filename: "{app}\lunareth-studio.exe"; WorkingDir: "{app}"; Flags: nowait; Check: ShouldRelaunchStudio
 
