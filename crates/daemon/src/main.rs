@@ -954,6 +954,8 @@ impl Daemon {
                     .position(|item| item.id == id)
                     .context("Wallpaper no longer exists")?;
                 let removed = config.library.remove(index);
+                config.video_preferences.remove(&id);
+                config.saved_playlists.retain(|_, ids| { ids.retain(|saved| saved != &id); !ids.is_empty() });
                 deleted_thumbnail = removed.thumbnail;
                 rebuild =
                     config.current == id || config.assignments.values().any(|item| item == &id);
@@ -1033,6 +1035,31 @@ impl Daemon {
                 config.playlist = playlist;
                 reset_rotation = true;
                 None
+            }
+            Command::SavePlaylist(name) => {
+                let name = name.trim().to_owned();
+                anyhow::ensure!(lunareth_shared::valid_playlist_name(&name), "Invalid playlist name");
+                anyhow::ensure!(config.saved_playlists.contains_key(&name) || config.saved_playlists.len() < 32, "Playlist limit reached");
+                let ids = if config.playlist.is_empty() { config.library.iter().map(|item| item.id.clone()).collect() } else { config.playlist.clone() };
+                anyhow::ensure!(!ids.is_empty(), "Add wallpapers before saving a playlist");
+                config.saved_playlists.insert(name, ids);
+                Some("Playlist saved".into())
+            }
+            Command::LoadPlaylist(name) => {
+                config.playlist = config.saved_playlists.get(&name).context("Playlist no longer exists")?.clone();
+                reset_rotation = true;
+                Some("Playlist loaded".into())
+            }
+            Command::DeletePlaylist(name) => {
+                config.saved_playlists.remove(&name);
+                Some("Saved playlist removed".into())
+            }
+            Command::SetVideoPreferences { id, settings } => {
+                anyhow::ensure!(config.wallpaper(&id).is_some_and(|item| item.kind.video()), "Select a video wallpaper");
+                let settings = settings.cleaned();
+                if settings == lunareth_shared::VideoPreferences::default() { config.video_preferences.remove(&id); }
+                else { config.video_preferences.insert(id, settings); }
+                Some("Wallpaper preferences saved".into())
             }
             Command::SetScaling(value) => {
                 rebuild = (config.scaling == Scaling::Span) != (value == Scaling::Span);

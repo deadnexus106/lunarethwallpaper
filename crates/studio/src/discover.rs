@@ -237,8 +237,9 @@ impl Studio {
             .stroke(egui::Stroke::new(1.0, style::EDGE)).corner_radius(6).inner_margin(12)
             .show(ui, |ui| {
                 ui.set_min_width((ui.available_width() - 2.0).max(0.0));
-                ui.horizontal(|ui| {
-                    let (area, hover) = ui.allocate_exact_size(egui::vec2(160.0, 90.0), egui::Sense::hover());
+                ui.vertical(|ui| {
+                    let width = ui.available_width().max(110.0);
+                    let (area, hover) = ui.allocate_exact_size(egui::vec2(width, (width * 9.0 / 16.0).max(80.0)), egui::Sense::hover());
                     ui.painter().rect_filled(area, egui::CornerRadius::same(6), egui::Color32::from_rgb(16, 18, 22));
                     let motion = self.snapshot.config.performance != PerformanceProfile::Eco;
                     if ui.is_rect_visible(area) {
@@ -271,7 +272,7 @@ impl Studio {
                     }
                     ui.vertical(|ui| {
                         ui.label(RichText::new(item.title).size(16.0).strong());
-                        ui.label(RichText::new(format!("{} × {} · {:.1} MiB · {}", item.width, item.height, item.size as f64 / 1_048_576.0, item.category)).size(12.0).color(style::MUTED));
+                        ui.label(RichText::new(format!("{} × {} · {:.1} MiB", item.width, item.height, item.size as f64 / 1_048_576.0)).size(12.0).color(style::MUTED));
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(item.creator).color(style::MUTED).size(12.0));
                             if ui.link(item.license).clicked() { let _ = open_url(item.license_url); }
@@ -410,7 +411,14 @@ impl Studio {
                     self.gallery.thumbnails.retain(|_, value| value.is_some());
                     self.gallery.previews.retain(|_, value| value.is_some());
                 }
-                for index in native { self.native_card(ui, index); }
+                let columns = ((ui.available_width() / 255.0).floor() as usize).clamp(1, 4);
+                for row in native.chunks(columns) {
+                    ui.columns(columns, |cols| {
+                        for (&index, col) in row.iter().zip(cols.iter_mut()) {
+                            col.push_id(index, |ui| self.native_card(ui, index));
+                        }
+                    });
+                }
             }
             if !matches.is_empty() { ui.label(RichText::new("More from publishers").strong()); }
             for entry in matches {
