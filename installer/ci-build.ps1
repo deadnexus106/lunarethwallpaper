@@ -33,7 +33,7 @@ if ($setupLength -gt $maxSetupBytes) {
 $checksum = (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant()
 
 $arguments = '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
-$install = Start-Process -FilePath $setup -ArgumentList ($arguments + '/TASKS=startup') -Wait -PassThru -WindowStyle Hidden
+$install = Start-Process -FilePath $setup -ArgumentList ($arguments + '/TASKS=startup,desktopicon') -Wait -PassThru -WindowStyle Hidden
 if ($install.ExitCode -ne 0) { throw "Lunareth installation failed: $($install.ExitCode)" }
 
 $app = Join-Path $env:LOCALAPPDATA 'Programs\Lunareth'
@@ -44,6 +44,33 @@ foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File) {
         throw "Installed file does not match: $relative"
     }
 }
+
+# Verify both shortcut targets and explicit icon files.
+$expectedIcon = Join-Path $app 'lunareth-mint.ico'
+$expectedStudio = Join-Path $app 'lunareth-studio.exe'
+$startLink = Join-Path ([Environment]::GetFolderPath('Programs')) 'Lunareth.lnk'
+$desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Lunareth.lnk'
+$shortcutShell = New-Object -ComObject WScript.Shell
+function Assert-LunarethShortcut($Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "Missing Lunareth shortcut: $Path"
+    }
+    $link = $shortcutShell.CreateShortcut($Path)
+    if ($link.TargetPath -ne $expectedStudio -or
+        ($link.IconLocation -replace ',\s*0$', '').Trim() -ne $expectedIcon) {
+        throw "Unexpected target or icon: $Path"
+    }
+}
+Assert-LunarethShortcut $startLink
+Assert-LunarethShortcut $desktopLink
+if ((Get-FileHash -LiteralPath $expectedIcon).Hash -ne
+    (Get-FileHash -LiteralPath (Join-Path $root 'assets\brand\lunareth_app.ico')).Hash) {
+    throw 'Installed shortcut icon does not match approved artwork'
+}
+# Simulate a shortcut left over from the old EXE-icon-based installer.
+$oldLink = $shortcutShell.CreateShortcut($desktopLink)
+$oldLink.IconLocation = "$expectedStudio,0"
+$oldLink.Save()
 
 $expectedDaemon = Join-Path $app 'lunareth-daemon.exe'
 $task = Get-ScheduledTask -TaskName 'Lunareth' -ErrorAction SilentlyContinue
@@ -72,7 +99,7 @@ $fixture = Join-Path $env:LUNARETH_CONFIG_DIR 'config.json'
 '{"volume":42,"library":[],"current":"","rotation_minutes":15}' | Set-Content -LiteralPath $fixture -Encoding ascii
 $expectedConfigHash = (Get-FileHash -LiteralPath $fixture).Hash
 try {
-    $upgrade = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+    $upgrade = Start-Process -FilePath $setup -ArgumentList ($arguments + '/TASKS=startup') -Wait -PassThru -WindowStyle Hidden
     if ($upgrade.ExitCode -ne 0 -or (Get-FileHash -LiteralPath $fixture).Hash -ne $expectedConfigHash) {
         throw 'Upgrade changed existing configuration'
     }
@@ -80,7 +107,9 @@ try {
     if ($backups.Count -eq 0 -or (Get-FileHash -LiteralPath $backups[0].FullName).Hash -ne $expectedConfigHash) {
         throw 'Upgrade did not create a matching configuration backup'
     }
-    Write-Host 'Upgrade preserved existing settings and made a verified backup.'
+    Assert-LunarethShortcut $startLink
+    Assert-LunarethShortcut $desktopLink
+    Write-Host 'Upgrade preserved settings, refreshed the existing desktop shortcut and made a verified backup.'
 } finally {
     $env:LUNARETH_CONFIG_DIR = $previousConfigDir
 }
@@ -90,7 +119,8 @@ $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $arguments -Wait
 $remainingTask = Get-ScheduledTask -TaskName 'Lunareth' -ErrorAction SilentlyContinue
 $remainingRunValue = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Lunareth' -ErrorAction SilentlyContinue).Lunareth
 if ($uninstall.ExitCode -ne 0 -or $remainingTask -or $remainingRunValue -or
-    (Test-Path -LiteralPath $expectedDaemon)) {
+    (Test-Path -LiteralPath $expectedDaemon) -or (Test-Path -LiteralPath $expectedIcon) -or
+    (Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $desktopLink)) {
     throw 'Lunareth uninstall did not remove the app and startup entry'
 }
 Write-Host 'Uninstall removed the application and startup entry.'
