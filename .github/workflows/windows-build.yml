@@ -98,9 +98,15 @@ jobs:
         with:
           name: Lunareth-win-x64
           path: artifact
-      - name: Publish GitHub release
+      - name: Download component review manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: Lunareth-components
+          path: components
+      - name: Prepare draft GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
           NOTES: |-
             ## Lunareth ${{ github.ref_name }}
 
@@ -120,10 +126,19 @@ jobs:
 
             Requires Windows 10 (1809+) or Windows 11 x64. If an antivirus flags a release, do not bypass it. See SECURITY.md for reporting and verification.
         run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release already exists; refusing to replace reviewed assets."
+            exit 1
+          fi
+          (cd artifact && tr -d '\r' < SHA256SUMS.txt | sha256sum --check -)
+          setup_hash="$(sha256sum artifact/Lunareth-Setup.exe | cut -d' ' -f1)"
+          tr -d '\r' < components/BUILD-INFO.txt > build-info-verify.txt
+          grep -Fx "Source commit: $GITHUB_SHA" build-info-verify.txt
+          grep -Fx "Build run: $GITHUB_RUN_ID" build-info-verify.txt
+          grep -Fx "Setup SHA-256: $setup_hash" build-info-verify.txt
           printf '%s\n' "$NOTES" > release-notes.md
-          gh release view "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" \
-              --title "Lunareth ${{ github.ref_name }}" --notes-file release-notes.md
-          gh release upload "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --clobber \
-            artifact/Lunareth-Setup.exe artifact/SHA256SUMS.txt
-          gh release edit "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --title "Lunareth $RELEASE_TAG" --notes-file release-notes.md \
+            artifact/Lunareth-Setup.exe artifact/SHA256SUMS.txt components/BUILD-INFO.txt
+          echo "Draft created. Review the exact tagged build, including vendor verdicts, before publishing."
