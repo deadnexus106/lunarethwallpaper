@@ -86,6 +86,8 @@ foreach ($exe in @("lunareth-daemon.exe", "lunareth-studio.exe")) {
     $baseFiles[$exe] = (Resolve-Path -LiteralPath (Join-Path $release $exe)).Path
 }
 
+$baseFiles["lunareth-mint.ico"] = (Resolve-Path -LiteralPath (Join-Path $root "assets\brand\lunareth_app.ico")).Path
+
 # The staging folder is generated output, never user data.
 if (Test-Path -LiteralPath $stage) {
     Remove-Item -LiteralPath $stage -Recurse -Force

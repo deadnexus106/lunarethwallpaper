@@ -16,6 +16,8 @@
 - Extract the ZIP if applicable, verify the installer checksum with `Get-FileHash .\Lunareth-Setup.exe -Algorithm SHA256`, and run Setup. No administrator account or separate VC++ redistributable is required.
 - Open Studio, import an MP4, WebM, MKV or WGSL wallpaper, then apply it to your desktop. Closing Studio does not stop background playback.
 
+If Windows still displays an older Lunareth icon after upgrading, unpin the old taskbar shortcut and pin Lunareth again from Start. Refresh any third-party desktop organizer that caches shortcut artwork. This does not require deleting the system icon cache or restarting Explorer.
+
 ### Features
 
 - Hardware-assisted video playback through Windows Media Foundation; supported codecs depend on Windows.

@@ -19,7 +19,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
 OutputBaseFilename=Lunareth-Setup
 SetupIconFile=..\assets\brand\lunareth_app.ico
-UninstallDisplayIcon={app}\lunareth-studio.exe
+UninstallDisplayIcon={app}\lunareth-mint.ico
 WizardStyle=modern
 MinVersion=10.0.17763
 Compression=lzma2
@@ -40,6 +40,7 @@ Name: "startup"; Description: "Start Lunareth automatically with Windows"; Flags
 [Files]
 Source: "..\dist\Lunareth-Release\lunareth-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\Lunareth-Release\lunareth-studio.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\Lunareth-Release\lunareth-mint.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\Lunareth-Release\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\Lunareth-Release\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -59,8 +60,8 @@ Type: files; Name: "{app}\shaders\examples\synthwave_grid.hlsl"
 Type: files; Name: "{app}\shaders\examples\synthwave_grid.spv"
 
 [Icons]
-Name: "{autoprograms}\Lunareth"; Filename: "{app}\lunareth-studio.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\Lunareth"; Filename: "{app}\lunareth-studio.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\Lunareth"; Filename: "{app}\lunareth-studio.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lunareth-mint.ico"; IconIndex: 0
+Name: "{autodesktop}\Lunareth"; Filename: "{app}\lunareth-studio.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lunareth-mint.ico"; IconIndex: 0; Check: ShouldCreateDesktopIcon
 
 [Run]
 Filename: "{app}\lunareth-daemon.exe"; Parameters: "--enable-startup"; Tasks: startup; Flags: runhidden waituntilterminated; Check: ShouldConfigureStartup
@@ -76,6 +77,14 @@ Filename: "{app}\lunareth-daemon.exe"; Parameters: "--disable-startup"; RunOnceI
 Type: filesandordirs; Name: "{userappdata}\Lunareth\playback-cache"
 
 [Code]
+function ShouldCreateDesktopIcon(): Boolean;
+begin
+  { Refresh the existing desktop shortcut on upgrade without creating one
+    for users who opted out and do not have one. }
+  Result := WizardIsTaskSelected('desktopicon') or
+    FileExists(ExpandConstant('{autodesktop}\Lunareth.lnk'));
+end;
+
 function ShouldRelaunchStudio(): Boolean;
 begin
   Result := ExpandConstant('{param:RELAUNCHSTUDIO|0}') = '1';

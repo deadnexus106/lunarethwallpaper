@@ -6,6 +6,7 @@ Includes 0.1.8 resource diagnostics and app rules and 0.1.9 editor, gallery layo
 - Daily time-of-day wallpaper assignments, up to 24 times in local Windows time; schedule takes priority over interval rotation and changes are deferred during auto-pausing. Manual selection lasts until the next scheduled interval.
 - User-initiated configuration export/restore, including playlists and schedule; original videos remain unmodified. The backup contains private file paths but not media bytes. Reject invalid format/unsupported/missing referenced media; retain the prior configuration on restore.
 - Existing AppId, app-data directory, update verification and original media paths stay compatible.
+- Install the approved mint icon under an explicit new icon path and refresh existing Lunareth desktop and Start shortcuts on upgrade. Older taskbar pins or third-party desktop organizers may require repinning or refreshing.
 
 ## Validate before release
 
