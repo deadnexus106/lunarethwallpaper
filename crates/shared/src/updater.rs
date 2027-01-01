@@ -201,6 +201,19 @@ pub fn cleanup_old_updates() {
     }
 }
 
+fn release_asset_url(tag: &str, filename: &str) -> String {
+    format!("https://github.com/deadnexus106/lunarethwallpaper/releases/download/{tag}/{filename}")
+}
+
+fn validate_release_asset_urls(tag: &str, installer_url: &str, checksum_url: &str) -> Result<()> {
+    anyhow::ensure!(
+        installer_url == release_asset_url(tag, INSTALLER_ASSET_NAME)
+            && checksum_url == release_asset_url(tag, CHECKSUM_ASSET_NAME),
+        "Release asset URLs must refer to the same official release tag"
+    );
+    Ok(())
+}
+
 pub fn check_latest() -> Result<Option<UpdateInfo>> {
     let current = Version::parse(CURRENT_VERSION)
         .with_context(|| format!("Invalid current version {CURRENT_VERSION}"))?;
@@ -230,11 +243,11 @@ pub fn check_latest() -> Result<Option<UpdateInfo>> {
     if installer.size < MIN_INSTALLER_BYTES || installer.size > MAX_INSTALLER_BYTES {
         bail!("Installer size out of expected bounds: {}", installer.size);
     }
-    if !installer.browser_download_url.starts_with("https://github.com/deadnexus106/lunarethwallpaper/releases/download/")
-        || !checksum_asset.browser_download_url.starts_with("https://github.com/deadnexus106/lunarethwallpaper/releases/download/")
-    {
-        bail!("Release asset URL is outside trusted GitHub hosts");
-    }
+    validate_release_asset_urls(
+        &release.tag_name,
+        &installer.browser_download_url,
+        &checksum_asset.browser_download_url,
+    )?;
     let sums_bytes = fetch_bytes(&checksum_asset.browser_download_url, 64 * 1024)?;
     let sums_text = String::from_utf8(sums_bytes).context("SHA256SUMS.txt must be UTF-8")?;
     let expected_sha256 = parse_sha256sums(&sums_text, INSTALLER_ASSET_NAME)
@@ -257,7 +270,7 @@ fn validate_update_info(info: &UpdateInfo) -> Result<()> {
     anyhow::ensure!(version > current && version.to_string() == info.version
         && Version::parse(&info.tag) == Some(version), "Invalid update version");
     anyhow::ensure!(
-        info.installer_url == format!("https://github.com/deadnexus106/lunarethwallpaper/releases/download/{}/{}", info.tag, INSTALLER_ASSET_NAME),
+        info.installer_url == release_asset_url(&info.tag, INSTALLER_ASSET_NAME),
         "Unexpected official installer URL"
     );
     anyhow::ensure!((MIN_INSTALLER_BYTES..=MAX_INSTALLER_BYTES).contains(&info.installer_size)
@@ -277,12 +290,21 @@ fn verify_installer(info: &UpdateInfo, path: &Path) -> Result<PathBuf> {
     Ok(safe)
 }
 
+fn mark_internet_origin(path: &Path) -> Result<()> {
+    let name = path.file_name().and_then(|n| n.to_str()).context("Invalid installer name")?;
+    let zone_path = path.with_file_name(format!("{name}:Zone.Identifier"));
+    fs::write(&zone_path, "[ZoneTransfer]\r\nZoneId=3\r\n")
+        .context("Mark downloaded installer as internet-origin; use the official release page if unsupported")?;
+    Ok(())
+}
+
 pub fn download_verified_update(info: &UpdateInfo, mut progress: impl FnMut(u64) -> Result<()>) -> Result<PathBuf> {
     validate_update_info(info)?;
     let directory = updates_dir()?;
     fs::create_dir_all(&directory)?;
     let final_path = directory.join(format!("Lunareth-Setup-{}.exe", info.version));
     if let Ok(safe) = verify_installer(info, &final_path) {
+        mark_internet_origin(&safe)?;
         progress(info.installer_size)?;
         return Ok(safe);
     }
@@ -291,9 +313,14 @@ pub fn download_verified_update(info: &UpdateInfo, mut progress: impl FnMut(u64)
         info.installer_size, is_trusted_github_url, "Accept: application/octet-stream\r\n", &mut progress)?;
     anyhow::ensure!(size == info.installer_size, "Incomplete installer download");
     temp.as_file().sync_all()?;
-    verify_installer(info, temp.path())?;
+    let safe_temp = verify_installer(info, temp.path())?;
+    // Mark the verified temporary file before publishing the executable name.
+    // NTFS preserves the alternate stream across a same-directory rename.
+    mark_internet_origin(&safe_temp)?;
     temp.persist(&final_path).context("Save verified installer")?;
-    verify_installer(info, &final_path)
+    let safe = verify_installer(info, &final_path)?;
+    mark_internet_origin(&safe)?;
+    Ok(safe)
 }
 
 /// Called only after the user explicitly chooses to open the verified installer.
@@ -301,11 +328,8 @@ pub fn download_verified_update(info: &UpdateInfo, mut progress: impl FnMut(u64)
 pub fn open_verified_installer(info: &UpdateInfo, path: &Path) -> Result<()> {
     anyhow::ensure!(path.file_name().and_then(|n| n.to_str()) == Some(format!("Lunareth-Setup-{}.exe", info.version).as_str()), "Unexpected installer filename");
     let safe = verify_installer(info, path)?;
-    // Preserve internet-origin metadata so normal shell/SmartScreen handling remains active.
-    let name = safe.file_name().and_then(|n| n.to_str()).context("Invalid installer name")?;
-    let zone_path = safe.with_file_name(format!("{name}:Zone.Identifier"));
-    fs::write(&zone_path, "[ZoneTransfer]\r\nZoneId=3\r\n")
-        .context("Mark downloaded installer as internet-origin; use the official release page if unsupported")?;
+    // Reapply internet-origin metadata before opening through the normal shell.
+    mark_internet_origin(&safe)?;
     use std::os::windows::ffi::OsStrExt;
     let wide: Vec<u16> = safe.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: NUL-terminated local path is valid for this synchronous shell call.
@@ -702,6 +726,32 @@ mod tests {
         assert!(validate_update_info(&info).is_ok());
         info.installer_url = "https://github.com/other/repo/releases/download/v999.0.0/Lunareth-Setup.exe".into();
         assert!(validate_update_info(&info).is_err());
+    }
+
+    #[test]
+    fn release_checksum_must_match_exact_tag() {
+        let tag = "v999.0.0";
+        let installer = release_asset_url(tag, INSTALLER_ASSET_NAME);
+        let checksum = release_asset_url(tag, CHECKSUM_ASSET_NAME);
+        assert!(validate_release_asset_urls(tag, &installer, &checksum).is_ok());
+        let stale = release_asset_url("v998.0.0", CHECKSUM_ASSET_NAME);
+        assert!(validate_release_asset_urls(tag, &installer, &stale).is_err());
+        let wrong_asset = release_asset_url(tag, "other.txt");
+        assert!(validate_release_asset_urls(tag, &installer, &wrong_asset).is_err());
+    }
+
+    #[test]
+    fn internet_origin_survives_same_directory_persist() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut temporary = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        temporary.write_all(b"test").unwrap();
+        temporary.flush().unwrap();
+        mark_internet_origin(temporary.path()).unwrap();
+        let final_path = dir.path().join("test.exe");
+        temporary.persist(&final_path).unwrap();
+        assert_eq!(fs::read(&final_path).unwrap(), b"test");
+        let zone = final_path.with_file_name("test.exe:Zone.Identifier");
+        assert_eq!(fs::read_to_string(zone).unwrap(), "[ZoneTransfer]\r\nZoneId=3\r\n");
     }
 
     #[test]
