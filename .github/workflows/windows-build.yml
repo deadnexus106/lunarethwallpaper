@@ -111,7 +111,9 @@ jobs:
             Verify checksum: `Get-FileHash Lunareth-Setup.exe` should match `SHA256SUMS.txt`.
 
             ### What's New in ${{ github.ref_name }}
-            - Preview and add openly licensed videos from Discover.
+            - Automatically refreshed Discover catalog, image-first gallery and verified native imports.
+            - Per-video crop, fit and speed settings, saved playlists and daily schedules.
+            - App-specific pause rules, resource diagnostics and configuration backup/restore.
             - User-approved in-app update downloads with SHA-256 verification and normal Windows Setup.
             - Optional daemon-only RAM relief above 100 MiB, with a cooldown.
             - Preserved wallpaper files, preferences and settings backups.
