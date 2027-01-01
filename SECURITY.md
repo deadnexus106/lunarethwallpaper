@@ -23,8 +23,10 @@ daemon in LocalAppData, backs up the app's configuration, and provides an
 optional Windows startup entry. Studio and daemon communicate through a local
 named pipe. The update checker reads official GitHub release metadata and checksum text.
 The user explicitly chooses to download the installer and separately chooses
-to open normal Windows Setup. The installer is reverified and marked with
-its internet origin before opening through the Windows shell. No silent
+to open normal Windows Setup. The installer and checksum must refer to the same official release tag.
+The verified download is marked with its internet origin before the final
+executable name is exposed, and reverified and marked again before opening
+through the Windows shell. No silent
 installation, security exclusions, elevated system memory cleaning or
 Discord-supplied executables are used.
 
