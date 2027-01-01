@@ -19,10 +19,10 @@
 ### Features
 
 - Hardware-assisted video playback through Windows Media Foundation; supported codecs depend on Windows.
-- WGSL shader wallpapers, per-display assignment and spanning.
+- WGSL shader wallpapers, per-display assignment and spanning; non-destructive per-video speed, fit, zoom and crop controls.
 - Searchable local wallpaper library, favorites, thumbnails and optional hover previews.
 - Discover 10 openly licensed Wikimedia Commons wallpapers with automatically preloaded thumbnails and low-resolution hover animations, plus direct full-resolution library imports; curated publisher links for MoeWalls, MyLiveWallpapers and WallpaperWaifu remain available. Downloaded videos live in Lunareth’s app-data directory. No scraping or third-party executable installation.
-- Timed rotation, shuffle and a selectable rotation playlist.
+- Timed rotation, shuffle, reusable named playlists and a selectable rotation playlist.
 - Startup, fullscreen, Battery Saver and exact foreground executable pause rules.
 - CPU, GPU, daemon and Studio working set/private commit, peak daemon private commit, and adaptive FPS diagnostic readings.
 
@@ -100,7 +100,7 @@ The installer is written to `dist\Lunareth-Setup.exe`. CI runs Windows checks, p
 
 ### Testing and contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [v0.1.8 validation notes](UPDATE-0.1.8.md). Keep the daemon independent, validate a candidate wallpaper before replacing playback, preserve configuration compatibility and measure performance before claiming improvements.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [v0.1.9 validation notes](UPDATE-0.1.9.md). Keep the daemon independent, validate a candidate wallpaper before replacing playback, preserve configuration compatibility and measure performance before claiming improvements.
 
 ### License and attribution
 

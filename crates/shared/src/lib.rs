@@ -189,6 +189,42 @@ impl Wallpaper {
     }
 }
 
+/// Non-destructive video-specific settings; original files are never rewritten.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct VideoPreferences {
+    pub scaling: Option<Scaling>,
+    pub speed: f64,
+    pub zoom: f32,
+    pub focus_x: f32,
+    pub focus_y: f32,
+}
+impl Default for VideoPreferences {
+    fn default() -> Self { Self { scaling: None, speed: 1.0, zoom: 1.0, focus_x: 0.5, focus_y: 0.5 } }
+}
+impl VideoPreferences {
+    pub fn cleaned(mut self) -> Self {
+        if self.scaling == Some(Scaling::Span) { self.scaling = None; }
+        self.speed = if self.speed.is_finite() { self.speed.clamp(0.5, 2.0) } else { 1.0 };
+        self.zoom = if self.zoom.is_finite() { self.zoom.clamp(1.0, 2.5) } else { 1.0 };
+        self.focus_x = if self.focus_x.is_finite() { self.focus_x.clamp(0.0, 1.0) } else { 0.5 };
+        self.focus_y = if self.focus_y.is_finite() { self.focus_y.clamp(0.0, 1.0) } else { 0.5 };
+        self
+    }
+    pub fn effective_scaling(self, global: Scaling) -> Scaling {
+        if global == Scaling::Span { Scaling::Span } else { self.scaling.unwrap_or(global) }
+    }
+    pub fn crop(self, left: f32, top: f32, right: f32, bottom: f32) -> (f32, f32, f32, f32) {
+        let p = self.cleaned();
+        let w = (right - left) / p.zoom;
+        let h = (bottom - top) / p.zoom;
+        // Pan across the remaining source bounds; default focus is centered.
+        let x = left + (right - left - w) * p.focus_x;
+        let y = top + (bottom - top - h) * p.focus_y;
+        (x, y, x + w, y + h)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Config {
@@ -202,6 +238,8 @@ pub struct Config {
     pub performance: PerformanceProfile,
     /// Empty means rotate through the entire library.
     pub playlist: Vec<String>,
+    pub saved_playlists: BTreeMap<String, Vec<String>>,
+    pub video_preferences: BTreeMap<String, VideoPreferences>,
     pub scaling: Scaling,
     pub audio_reactive: bool,
     pub audio_gain: f32,
@@ -254,6 +292,11 @@ pub fn process_memory_mib() -> Option<(f64, f64)> {
     Some((memory.WorkingSetSize as f64 / 1048576.0, memory.PrivateUsage as f64 / 1048576.0))
 }
 
+pub fn valid_playlist_name(name: &str) -> bool {
+    !name.is_empty() && name == name.trim() && name.chars().count() <= 48
+        && !name.chars().any(char::is_control)
+}
+
 fn default_true() -> bool {
     true
 }
@@ -270,6 +313,8 @@ impl Default for Config {
             fps: Fps::Auto,
             performance: PerformanceProfile::Custom,
             playlist: Vec::new(),
+            saved_playlists: BTreeMap::new(),
+            video_preferences: BTreeMap::new(),
             scaling: Scaling::Fill,
             audio_reactive: false,
             audio_gain: 1.0,
@@ -290,6 +335,10 @@ impl Default for Config {
 }
 
 impl Config {
+    pub fn video_preferences(&self, id: &str) -> VideoPreferences {
+        self.video_preferences.get(id).copied().unwrap_or_default().cleaned()
+    }
+
     pub fn wallpaper(&self, id: &str) -> Option<&Wallpaper> {
         self.library.iter().find(|item| item.id == id)
     }
@@ -477,6 +526,20 @@ impl Config {
         let mut seen = std::collections::HashSet::new();
         self.playlist.retain(|id| self.library.iter().any(|item| item.id == *id) && seen.insert(id.clone()));
         changed |= before_playlist != self.playlist.len();
+        let old_video = self.video_preferences.clone();
+        self.video_preferences.retain(|id, p| {
+            *p = p.cleaned();
+            self.library.iter().any(|item| item.id == *id && item.kind.video()) && *p != VideoPreferences::default()
+        });
+        changed |= old_video != self.video_preferences;
+        let old_lists = self.saved_playlists.clone();
+        self.saved_playlists.retain(|name, ids| {
+            let mut seen = std::collections::HashSet::new();
+            ids.retain(|id| self.library.iter().any(|item| item.id == *id) && seen.insert(id.clone()));
+            !ids.is_empty() && valid_playlist_name(name)
+        });
+        while self.saved_playlists.len() > 32 { self.saved_playlists.pop_last(); }
+        changed |= old_lists != self.saved_playlists;
         let before_assign = self.assignments.len();
         self.assignments.retain(|display, id| {
             !display.is_empty()
@@ -1182,6 +1245,10 @@ pub enum Command {
     SetFps(Fps),
     SetPerformance(PerformanceProfile),
     SetPlaylist(Vec<String>),
+    SavePlaylist(String),
+    LoadPlaylist(String),
+    DeletePlaylist(String),
+    SetVideoPreferences { id: String, settings: VideoPreferences },
     SetScaling(Scaling),
     SetAudio(bool),
     SetAudioGain(f32),
@@ -1521,5 +1588,20 @@ mod pause_rule_tests {
     fn rules_are_exact_bounded_and_deduplicated() {
         assert_eq!(normalize_pause_apps(vec![" Game.EXE ".into(), "game.exe".into(), "a/b.exe".into(), "*.exe".into(), "explorer.exe".into(), "foo".into()]), vec!["game.exe".to_string()]);
         assert_eq!(normalize_pause_apps((0..50).map(|i| format!("game{i}.exe")).collect()).len(), 32);
+    }
+}
+
+#[cfg(test)]
+mod editor_tests {
+    use super::*;
+    #[test]
+    fn editor_bounds_old_settings_and_crop() {
+        let p = VideoPreferences { scaling: Some(Scaling::Span), speed: f64::NAN, zoom: 2.0, focus_x: 1.0, focus_y: 0.0 };
+        assert_eq!(p.cleaned().speed, 1.0);
+        assert_eq!(p.cleaned().scaling, None);
+        assert_eq!(p.crop(0.0, 0.0, 1.0, 1.0), (0.5, 0.0, 1.0, 0.5));
+        assert_eq!(p.effective_scaling(Scaling::Span), Scaling::Span);
+        assert!(valid_playlist_name("Evening"));
+        assert!(!valid_playlist_name("  "));
     }
 }

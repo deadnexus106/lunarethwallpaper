@@ -461,6 +461,9 @@ pub struct DesktopVideo {
     last_timestamp: Option<i64>,
     sound: (bool, u8),
     scaling: Option<Scaling>,
+    wallpaper_id: String,
+    preferences: lunareth_shared::VideoPreferences,
+    requested_rate: f64,
     audio_output: bool,
     paused: bool,
     occluded_paused: bool,
@@ -519,13 +522,17 @@ impl DesktopVideo {
             last_timestamp: None,
             sound,
             scaling: None,
+            wallpaper_id: item.id.clone(),
+            preferences: config.video_preferences(&item.id),
+            requested_rate: 1.0,
             audio_output,
             paused: false,
             occluded_paused: false,
             occlusion_check: (Instant::now() - OCCLUSION_POLL_INTERVAL, false),
             rtvs: [None, None],
         };
-        video.present_frame(first_ts, config.scaling, true)?;
+        video.update_rate();
+        video.present_frame(first_ts, video.preferences.effective_scaling(config.scaling), true)?;
         Ok(video)
     }
 
@@ -580,7 +587,8 @@ impl DesktopVideo {
 
     fn present_frame(&mut self, timestamp: i64, scaling: Scaling, blocking: bool) -> Result<()> {
         let (w, h) = self.video_size;
-        let (src, dst) = rectangles(w, h, self.target_width, self.target_height, scaling);
+        let (mut src, dst) = rectangles(w, h, self.target_width, self.target_height, scaling);
+        (src.left, src.top, src.right, src.bottom) = self.preferences.crop(src.left, src.top, src.right, src.bottom);
         // SAFETY: The back buffer drops before resize or teardown.
         unsafe {
             let texture: ID3D11Texture2D = self.swapchain.GetBuffer(0)?;
@@ -611,10 +619,28 @@ impl DesktopVideo {
         Ok(())
     }
 
+    fn update_rate(&mut self) {
+        let rate = self.preferences.speed;
+        if self.requested_rate == rate { return; }
+        self.requested_rate = rate;
+        // SAFETY: A live media engine on its owning thread. Some codecs may reject a rate.
+        if let Err(error) = unsafe { self.source.engine.SetPlaybackRate(rate) } {
+            let _ = unsafe { self.source.engine.SetPlaybackRate(1.0) };
+            lunareth_shared::append_log("daemon.log", "WARN", &format!("Playback rate unavailable, using normal speed: {error}"));
+        }
+    }
+
     pub fn draw(&mut self, config: &Config) -> Result<()> {
         if self.paused {
             return Ok(());
         }
+        let preferences = config.video_preferences(&self.wallpaper_id);
+        if preferences != self.preferences {
+            self.preferences = preferences;
+            self.last_timestamp = None;
+            self.update_rate();
+        }
+        let scaling = self.preferences.effective_scaling(config.scaling);
         let sound = (config.muted || !self.audio_output, config.volume);
         if self.sound != sound {
             // SAFETY: The engine is live on this thread.
@@ -647,11 +673,11 @@ impl DesktopVideo {
         let Some(timestamp) = self.source.tick()? else {
             return Ok(());
         };
-        if self.last_timestamp == Some(timestamp) && self.scaling == Some(config.scaling) {
+        if self.last_timestamp == Some(timestamp) && self.scaling == Some(scaling) {
             return Ok(());
         }
         let blocking = self.last_timestamp.is_none();
-        self.present_frame(timestamp, config.scaling, blocking)
+        self.present_frame(timestamp, scaling, blocking)
     }
 }
 

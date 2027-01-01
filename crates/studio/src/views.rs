@@ -644,7 +644,7 @@ impl Studio {
                     let active = self.snapshot.config.assigned(&self.target) == item.id
                         && self.snapshot.telemetry.status == lunareth_shared::RESUME_MESSAGE;
                     let preview_h = (w * 9.0 / 16.0).clamp(140.0, 230.0);
-                    let content_height = 20.0 + preview_h + 386.0;
+                    let content_height = 20.0 + preview_h + 386.0 + if item.kind.video() { 48.0 } else { 0.0 };
                     let (stack, _) =
                         ui.allocate_exact_size(vec2(w, content_height), Sense::hover());
                     let (ox, oy) = (stack.left(), stack.top());
@@ -791,7 +791,12 @@ impl Studio {
                         self.open_item_location(&item);
                     }
 
-                    let playback_r = rect(ox, secondary_y + 50.0, w, 204.0);
+                    let edit_height = if item.kind.video() { 48.0 } else { 0.0 };
+                    if item.kind.video() && button(&mut body, rect(ox, secondary_y + 46.0, w, 34.0),
+                        "Edit wallpaper", Some("settings"), Tone::Neutral).clicked() {
+                        self.video_editor = Some((item.id.clone(), self.snapshot.config.video_preferences(&item.id)));
+                    }
+                    let playback_r = rect(ox, secondary_y + 50.0 + edit_height, w, 204.0);
                     self.playback(&mut body, playback_r);
                 } else {
                     let content_height = 308.0;
@@ -847,6 +852,39 @@ impl Studio {
                     }
                 }
             });
+    }
+
+    pub(super) fn draw_video_editor(&mut self, ctx: &egui::Context) {
+        let Some((id, mut p)) = self.video_editor.take() else { return; };
+        let Some(item) = self.snapshot.config.wallpaper(&id) else { return; };
+        let title = item.title.clone();
+        let mut open = true;
+        let mut save = false;
+        let mut cancel = false;
+        egui::Window::new("Edit wallpaper").id(egui::Id::new("video-editor"))
+            .open(&mut open).collapsible(false).resizable(false).default_width(350.0)
+            .show(ctx, |ui| {
+                ui.label(RichText::new(title).strong());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Fit mode");
+                    ui.selectable_value(&mut p.scaling, None, "Global");
+                    for scaling in [Scaling::Fill, Scaling::Fit, Scaling::Stretch] {
+                        ui.selectable_value(&mut p.scaling, Some(scaling), scaling.label());
+                    }
+                });
+                ui.add(egui::Slider::new(&mut p.speed, 0.5..=2.0).step_by(0.25).text("Playback speed"));
+                ui.add(egui::Slider::new(&mut p.zoom, 1.0..=2.5).step_by(0.05).text("Zoom"));
+                ui.add_enabled(p.zoom > 1.0, egui::Slider::new(&mut p.focus_x, 0.0..=1.0).text("Horizontal focus"));
+                ui.add_enabled(p.zoom > 1.0, egui::Slider::new(&mut p.focus_y, 0.0..=1.0).text("Vertical focus"));
+                ui.label(RichText::new("Changes affect playback only. Some codecs may not support variable speed. Span mode uses its global fit.").color(MUTED).size(11.0));
+                ui.horizontal(|ui| {
+                    if ui.button("Reset").clicked() { p = Default::default(); }
+                    save = ui.add_enabled(self.connected, egui::Button::new("Apply")).clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        if save { self.command(Command::SetVideoPreferences { id, settings: p.cleaned() }); }
+        else if open && !cancel { self.video_editor = Some((id, p)); }
     }
 
     fn playback(&mut self, ui: &mut Ui, r: Rect) {
@@ -1510,6 +1548,21 @@ impl Studio {
                 }
             });
             if playlist != original { self.command(Command::SetPlaylist(playlist)); }
+            ui.separator();
+            ui.label("Saved playlists");
+            ui.horizontal(|ui| {
+                ui.add(TextEdit::singleline(&mut self.playlist_name).hint_text("Playlist name").desired_width(150.0));
+                if ui.button("Save current").clicked() {
+                    self.command(Command::SavePlaylist(self.playlist_name.clone()));
+                }
+            });
+            for (name, count) in self.snapshot.config.saved_playlists.iter().map(|(n, ids)| (n.clone(), ids.len())).collect::<Vec<_>>() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("{name} ({count})"));
+                    if ui.small_button("Load").clicked() { self.command(Command::LoadPlaylist(name.clone())); }
+                    if ui.small_button("Remove").clicked() { self.command(Command::DeletePlaylist(name.clone())); }
+                });
+            }
             ui.add_space(4.0);
             ui.label(
                 RichText::new("Rotation pauses while playback is paused.")

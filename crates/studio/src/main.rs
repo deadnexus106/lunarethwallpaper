@@ -517,6 +517,8 @@ struct Studio {
     discover_category: usize,
     gallery: discover::Gallery,
     pause_apps_input: Option<String>,
+    video_editor: Option<(String, lunareth_shared::VideoPreferences)>,
+    playlist_name: String,
     studio_memory: Option<(f64, f64)>,
     studio_memory_checked: Option<Instant>,
     last_cache_cleanup: Instant,
@@ -571,6 +573,8 @@ impl Studio {
             discover_category: 0,
             gallery: discover::Gallery::default(),
             pause_apps_input: None,
+            video_editor: None,
+            playlist_name: String::new(),
             studio_memory: None,
             studio_memory_checked: None,
             last_cache_cleanup: Instant::now(),
@@ -1590,6 +1594,7 @@ impl eframe::App for Studio {
             self.inspector(&mut child(ui, right, "inspector"), right);
         }
         self.draw_dialog(ui.ctx());
+        self.draw_video_editor(ui.ctx());
         self.notifications(ui, center);
         if !ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false)) {
             resize_borders(ui, root);
