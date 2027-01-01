@@ -10,13 +10,14 @@ use windows::{
     Win32::{
         Foundation::NTSTATUS,
         Networking::WinHttp::*,
+        UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
         Security::Cryptography::{
             BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS,
-            BCRYPT_SHA256_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptCreateHash,
+            BCRYPT_SHA1_ALGORITHM, BCRYPT_SHA256_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptCreateHash,
             BCryptDestroyHash, BCryptFinishHash, BCryptHashData, BCryptOpenAlgorithmProvider,
         },
     },
-    core::PCWSTR,
+    core::{PCWSTR, w},
 };
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -135,9 +136,6 @@ pub fn is_trusted_github_url(url: &str) -> bool {
 }
 
 fn split_https_url(url: &str) -> Result<(String, u16, String)> {
-    if !is_trusted_github_url(url) {
-        bail!("Blocked untrusted update URL: {url}");
-    }
     let rest = url
         .strip_prefix("https://")
         .context("Update URL must use HTTPS")?;
@@ -241,17 +239,92 @@ pub fn check_latest() -> Result<Option<UpdateInfo>> {
     let sums_text = String::from_utf8(sums_bytes).context("SHA256SUMS.txt must be UTF-8")?;
     let expected_sha256 = parse_sha256sums(&sums_text, INSTALLER_ASSET_NAME)
         .context("SHA256SUMS.txt does not contain a valid digest for Lunareth-Setup.exe")?;
-    Ok(Some(UpdateInfo {
+    let info = UpdateInfo {
         version: remote.to_string(),
         tag: release.tag_name,
         installer_url: installer.browser_download_url.clone(),
         installer_size: installer.size,
         expected_sha256,
         notes: release.body.unwrap_or_default(),
-    }))
+    };
+    validate_update_info(&info)?;
+    Ok(Some(info))
+}
+
+fn validate_update_info(info: &UpdateInfo) -> Result<()> {
+    let current = Version::parse(CURRENT_VERSION).context("Invalid current version")?;
+    let version = Version::parse(&info.version).context("Invalid release version")?;
+    anyhow::ensure!(version > current && version.to_string() == info.version
+        && Version::parse(&info.tag) == Some(version), "Invalid update version");
+    anyhow::ensure!(
+        info.installer_url == format!("https://github.com/deadnexus106/lunarethwallpaper/releases/download/{}/{}", info.tag, INSTALLER_ASSET_NAME),
+        "Unexpected official installer URL"
+    );
+    anyhow::ensure!((MIN_INSTALLER_BYTES..=MAX_INSTALLER_BYTES).contains(&info.installer_size)
+        && info.expected_sha256.len() == 64 && info.expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Invalid installer metadata");
+    Ok(())
+}
+
+fn verify_installer(info: &UpdateInfo, path: &Path) -> Result<PathBuf> {
+    validate_update_info(info)?;
+    let safe = crate::validate_local_file(path, Some(MAX_INSTALLER_BYTES))?;
+    anyhow::ensure!(fs::metadata(&safe)?.len() == info.installer_size, "Installer size mismatch");
+    let mut header = [0u8; 2];
+    File::open(&safe)?.read_exact(&mut header)?;
+    anyhow::ensure!(&header == b"MZ", "Invalid Windows installer header");
+    anyhow::ensure!(sha256_file_cng(&safe)?.eq_ignore_ascii_case(&info.expected_sha256), "Installer SHA-256 mismatch");
+    Ok(safe)
+}
+
+pub fn download_verified_update(info: &UpdateInfo, mut progress: impl FnMut(u64) -> Result<()>) -> Result<PathBuf> {
+    validate_update_info(info)?;
+    let directory = updates_dir()?;
+    fs::create_dir_all(&directory)?;
+    let final_path = directory.join(format!("Lunareth-Setup-{}.exe", info.version));
+    if let Ok(safe) = verify_installer(info, &final_path) {
+        progress(info.installer_size)?;
+        return Ok(safe);
+    }
+    let mut temp = tempfile::Builder::new().suffix(".part").tempfile_in(&directory)?;
+    let size = stream_https_to_writer(&info.installer_url, temp.as_file_mut(),
+        info.installer_size, is_trusted_github_url, "Accept: application/octet-stream\r\n", &mut progress)?;
+    anyhow::ensure!(size == info.installer_size, "Incomplete installer download");
+    temp.as_file().sync_all()?;
+    verify_installer(info, temp.path())?;
+    temp.persist(&final_path).context("Save verified installer")?;
+    verify_installer(info, &final_path)
+}
+
+/// Called only after the user explicitly chooses to open the verified installer.
+/// No unattended flags, elevation or security overrides.
+pub fn open_verified_installer(info: &UpdateInfo, path: &Path) -> Result<()> {
+    anyhow::ensure!(path.file_name().and_then(|n| n.to_str()) == Some(format!("Lunareth-Setup-{}.exe", info.version).as_str()), "Unexpected installer filename");
+    let safe = verify_installer(info, path)?;
+    // Preserve internet-origin metadata so normal shell/SmartScreen handling remains active.
+    let name = safe.file_name().and_then(|n| n.to_str()).context("Invalid installer name")?;
+    let zone_path = safe.with_file_name(format!("{name}:Zone.Identifier"));
+    fs::write(&zone_path, "[ZoneTransfer]\r\nZoneId=3\r\n")
+        .context("Mark downloaded installer as internet-origin; use the official release page if unsupported")?;
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = safe.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: NUL-terminated local path is valid for this synchronous shell call.
+    let result = unsafe {
+        ShellExecuteW(None, w!("open"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
+    };
+    anyhow::ensure!(result.0 as usize > 32, "Windows did not open the installer. Check your security software.");
+    Ok(())
 }
 
 pub fn sha256_file_cng(path: &Path) -> Result<String> {
+    hash_file_cng(path, BCRYPT_SHA256_ALGORITHM, 32)
+}
+
+pub(crate) fn sha1_file_cng(path: &Path) -> Result<String> {
+    hash_file_cng(path, BCRYPT_SHA1_ALGORITHM, 20)
+}
+
+fn hash_file_cng(path: &Path, algorithm: PCWSTR, digest_len: usize) -> Result<String> {
     struct AlgGuard(BCRYPT_ALG_HANDLE);
     impl Drop for AlgGuard {
         fn drop(&mut self) {
@@ -278,7 +351,7 @@ pub fn sha256_file_cng(path: &Path) -> Result<String> {
     let status = unsafe {
         BCryptOpenAlgorithmProvider(
             &mut alg,
-            BCRYPT_SHA256_ALGORITHM,
+            algorithm,
             PCWSTR::null(),
             BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0),
         )
@@ -304,8 +377,8 @@ pub fn sha256_file_cng(path: &Path) -> Result<String> {
         check_nt(status, "BCryptHashData")?;
     }
 
-    let mut digest = [0u8; 32];
-    // SAFETY: SHA-256 produces exactly 32 bytes.
+    let mut digest = vec![0u8; digest_len];
+    // SAFETY: The caller supplies the corresponding digest length.
     let status = unsafe { BCryptFinishHash(hash, &mut digest, 0) };
     check_nt(status, "BCryptFinishHash")?;
 
@@ -410,19 +483,24 @@ fn query_status_and_location(
 
 fn fetch_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    stream_https_to_writer(url, &mut out, max_bytes as u64)?;
+    stream_https_to_writer(url, &mut out, max_bytes as u64, is_trusted_github_url, GITHUB_HEADERS, |_| Ok(()))?;
     if out.len() > max_bytes {
         bail!("Response exceeded {max_bytes} byte limit");
     }
     Ok(out)
 }
 
-fn stream_https_to_writer<W: Write>(
+const GITHUB_HEADERS: &str = "Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
+
+pub(crate) fn stream_https_to_writer<W: Write>(
     url: &str,
     writer: &mut W,
     max_bytes: u64,
+    allowed: impl Fn(&str) -> bool,
+    request_headers: &str,
+    mut on_progress: impl FnMut(u64) -> Result<()>,
 ) -> Result<u64> {
-    let agent = wide_null(&format!("Lunareth/{CURRENT_VERSION}"));
+    let agent = wide_null(&format!("Lunareth/{CURRENT_VERSION} (https://github.com/deadnexus106/lunarethwallpaper)"));
     // SAFETY: Creates a WinHTTP session with OS proxy auto-detection.
     let session = WinHttpHandle(unsafe {
         WinHttpOpen(
@@ -437,8 +515,11 @@ fn stream_https_to_writer<W: Write>(
         bail!("WinHttpOpen failed: {}", windows::core::Error::from_win32());
     }
 
+    // Limit individual DNS, connect, send and receive operations.
+    unsafe { WinHttpSetTimeouts(session.0, 15_000, 15_000, 15_000, 20_000)?; }
     let mut current_url = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
+        anyhow::ensure!(allowed(&current_url), "Untrusted download URL");
         let (host, port, path) = split_https_url(&current_url)?;
         let host_w = wide_null(&host);
         let path_w = wide_null(&path);
@@ -480,9 +561,7 @@ fn stream_https_to_writer<W: Write>(
                 Some(&never),
             )?;
         }
-        let headers = wide_null(
-            "Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n",
-        );
+        let headers = wide_null(request_headers);
         let hdr_slice = &headers[..headers.len().saturating_sub(1)];
         // SAFETY: Request handle and header slice are live for this synchronous send/receive.
         unsafe {
@@ -492,14 +571,14 @@ fn stream_https_to_writer<W: Write>(
 
         let (status, content_length, location) = query_status_and_location(request.0)?;
         if let Some(next_url) = location {
-            if !is_trusted_github_url(&next_url) {
+            if !allowed(&next_url) {
                 bail!("Blocked redirect to untrusted URL: {next_url}");
             }
             current_url = next_url;
             continue;
         }
         if status != 200 {
-            bail!("GitHub returned HTTP {status}");
+            bail!("Download server returned HTTP {status}");
         }
         if content_length > max_bytes {
             bail!("Download size ({content_length} bytes) exceeds limit");
@@ -523,13 +602,14 @@ fn stream_https_to_writer<W: Write>(
             }
             total_read = total_read.saturating_add(u64::from(bytes_read));
             if total_read > max_bytes {
-                bail!("Download exceeded {MAX_INSTALLER_BYTES} byte limit");
+                bail!("Download exceeded {max_bytes} byte limit");
             }
             writer.write_all(&buf[..bytes_read as usize])?;
+            on_progress(total_read)?;
         }
         return Ok(total_read);
     }
-    bail!("Too many redirects while contacting GitHub")
+    bail!("Too many download redirects")
 }
 
 #[cfg(test)]
@@ -602,6 +682,26 @@ mod tests {
             digest,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn sha1_file_cng_matches_known_vector() {
+        let mut tmp = tempfile::NamedTempFile::new().unwrap();
+        tmp.write_all(b"abc").unwrap();
+        tmp.flush().unwrap();
+        assert_eq!(sha1_file_cng(tmp.path()).unwrap(), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    }
+
+    #[test]
+    fn update_download_requires_exact_release_url() {
+        let mut info = UpdateInfo {
+            version: "999.0.0".into(), tag: "v999.0.0".into(),
+            installer_url: "https://github.com/deadnexus106/lunarethwallpaper/releases/download/v999.0.0/Lunareth-Setup.exe".into(),
+            installer_size: 5_000_000, expected_sha256: "a".repeat(64), notes: String::new(),
+        };
+        assert!(validate_update_info(&info).is_ok());
+        info.installer_url = "https://github.com/other/repo/releases/download/v999.0.0/Lunareth-Setup.exe".into();
+        assert!(validate_update_info(&info).is_err());
     }
 
     #[test]

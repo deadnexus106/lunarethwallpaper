@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 mod desktop;
 pub use desktop::{Display, displays, dpi_awareness, set_startup, startup_enabled};
+pub mod gallery;
 pub mod playback_cache;
 pub mod shaders;
 pub mod updater;
@@ -217,9 +218,12 @@ pub struct Config {
     /// Persisted configuration format. Missing values in older releases deserialize as zero.
     #[serde(default)]
     pub schema_version: u32,
-    /// Automatically check, download, and install verified GitHub updates on Studio launch.
+    /// Check GitHub releases on launch; downloads and setup require explicit user action.
     #[serde(default = "default_true")]
     pub auto_update: bool,
+    /// Opt-in trimming of the wallpaper daemon working set only.
+    #[serde(default)]
+    pub auto_trim_memory: bool,
     /// Automatically change the wallpaper every N minutes. Zero disables rotation.
     #[serde(default)]
     pub rotation_minutes: u32,
@@ -255,6 +259,7 @@ impl Default for Config {
             pause_battery: false,
             schema_version: CONFIG_SCHEMA_VERSION,
             auto_update: true,
+            auto_trim_memory: false,
             rotation_minutes: 0,
             shuffle: false,
         }
@@ -1118,6 +1123,8 @@ pub struct Telemetry {
     pub ram_mb: Option<f64>,
     #[serde(default)]
     pub private_mb: Option<f64>,
+    #[serde(default)]
+    pub memory_trims: u64,
     pub audio: [f32; 4],
     pub status: String,
     pub error: Option<String>,
@@ -1156,6 +1163,7 @@ pub enum Command {
     SetFullscreenPause(bool),
     SetBatteryPause(bool),
     SetAutoUpdate(bool),
+    SetAutoTrimMemory(bool),
     SetHoverPreviews(bool),
     SetRotation(u32),
     SetShuffle(bool),

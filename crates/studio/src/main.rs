@@ -470,28 +470,32 @@ enum Dialog {
     ResetPreferences,
 }
 
+#[derive(Clone)]
 enum UpdateState {
     Idle,
     Checking,
     UpToDate,
-    Available {
-        version: String,
-    },
+    Available { info: updater::UpdateInfo },
+    Downloading { info: updater::UpdateInfo, bytes: u64 },
+    Ready { info: updater::UpdateInfo, path: PathBuf },
+    Opening,
     Failed(String),
+}
+
+enum UpdateRequest {
+    Check { manual: bool, automatic: bool },
+    Download(updater::UpdateInfo),
+    Open { info: updater::UpdateInfo, path: PathBuf },
 }
 
 enum UpdateEvent {
     Checking,
-    UpToDate {
-        manual: bool,
-    },
-    Available {
-        version: String,
-    },
-    Failed {
-        manual: bool,
-        message: String,
-    },
+    UpToDate { manual: bool },
+    Available { info: updater::UpdateInfo },
+    Downloading { info: updater::UpdateInfo, bytes: u64 },
+    Ready { info: updater::UpdateInfo, path: PathBuf },
+    Opened { info: updater::UpdateInfo, path: PathBuf },
+    Failed { manual: bool, message: String },
 }
 
 struct PreviewCache {
@@ -511,6 +515,7 @@ struct Studio {
     discover_search: String,
     discover_source: usize,
     discover_category: usize,
+    gallery: discover::Gallery,
     focus_search: bool,
     selected: String,
     target: String,
@@ -524,7 +529,7 @@ struct Studio {
     live: Option<live_preview::Preview>,
     requests: mpsc::Sender<Command>,
     replies: mpsc::Receiver<(bool, anyhow::Result<Reply>)>,
-    update_cmds: mpsc::Sender<(bool, bool)>,
+    update_cmds: mpsc::Sender<UpdateRequest>,
     update_events: mpsc::Receiver<UpdateEvent>,
     update_state: UpdateState,
     auto_check_sent: bool,
@@ -560,6 +565,7 @@ impl Studio {
             discover_search: String::new(),
             discover_source: 0,
             discover_category: 0,
+            gallery: discover::Gallery::default(),
             focus_search: false,
             selected: config.current.clone(),
             target: String::new(),
@@ -620,13 +626,28 @@ impl Studio {
     }
 
     fn trigger_update_check(&mut self, manual: bool, auto_update: bool) {
-        if matches!(
-            self.update_state,
-            UpdateState::Checking
-        ) {
+        if matches!(self.update_state, UpdateState::Checking | UpdateState::Downloading { .. } | UpdateState::Opening) {
             return;
         }
-        if self.update_cmds.send((manual, auto_update)).is_err() && manual {
+        if self.update_cmds.send(UpdateRequest::Check { manual, automatic: auto_update }).is_err() {
+            if manual { self.update_state = UpdateState::Failed("Update worker stopped".into()); }
+        } else {
+            self.update_state = UpdateState::Checking;
+        }
+    }
+
+    fn request_update_download(&mut self, info: updater::UpdateInfo) {
+        if self.update_cmds.send(UpdateRequest::Download(info.clone())).is_ok() {
+            self.update_state = UpdateState::Downloading { info, bytes: 0 };
+        } else {
+            self.update_state = UpdateState::Failed("Update worker stopped".into());
+        }
+    }
+
+    fn request_update_open(&mut self, info: updater::UpdateInfo, path: PathBuf) {
+        if self.update_cmds.send(UpdateRequest::Open { info, path }).is_ok() {
+            self.update_state = UpdateState::Opening;
+        } else {
             self.update_state = UpdateState::Failed("Update worker stopped".into());
         }
     }
@@ -713,7 +734,7 @@ impl Studio {
                             ctx.forget_image(&entry.uri);
                         }
                     }
-                    if config.library.is_empty()
+                    if config.library.is_empty() && self.page != Page::Discover
                         && let Some(live) = &mut self.live
                     {
                         live.clear();
@@ -1324,6 +1345,7 @@ impl eframe::App for Studio {
         }
         self.receive(ctx, ctx.input(|i| i.pointer.any_down()));
         self.handle_shortcuts(ctx);
+        self.poll_gallery();
         while let Ok(event) = self.update_events.try_recv() {
             match event {
                 UpdateEvent::Checking => {
@@ -1336,14 +1358,25 @@ impl eframe::App for Studio {
                             Some(("Lunareth is up to date.".into(), false, Instant::now()));
                     }
                 }
-                UpdateEvent::Available { version } => {
-                    self.update_state = UpdateState::Available { version };
+                UpdateEvent::Available { info } => {
+                    self.notice = Some((format!("Lunareth v{} is available in Settings → Updates.", info.version), false, Instant::now()));
+                    self.update_state = UpdateState::Available { info };
+                }
+                UpdateEvent::Downloading { info, bytes } => {
+                    self.update_state = UpdateState::Downloading { info, bytes };
+                }
+                UpdateEvent::Ready { info, path } => {
+                    self.update_state = UpdateState::Ready { info, path };
+                }
+                UpdateEvent::Opened { info, path } => {
+                    self.update_state = UpdateState::Ready { info, path };
+                    self.notice = Some(("Windows setup opened. Follow its instructions to update.".into(), false, Instant::now()));
                 }
                 UpdateEvent::Failed { manual, message } => {
                     if manual {
                         self.update_state = UpdateState::Failed(message.clone());
                         self.notice = Some((
-                            format!("Update check failed: {message}"),
+                            format!("Update failed: {message}"),
                             true,
                             Instant::now(),
                         ));
@@ -1704,45 +1737,46 @@ fn last_daemon_log() -> Option<String> {
 }
 
 fn update_worker(
-    commands: mpsc::Receiver<(bool, bool)>,
+    commands: mpsc::Receiver<UpdateRequest>,
     events: mpsc::Sender<UpdateEvent>,
     ctx: Context,
 ) {
-    while let Ok((mut manual, mut auto_update)) = commands.recv() {
-        while let Ok((next_manual, next_auto)) = commands.try_recv() {
-            manual |= next_manual;
-            auto_update |= next_auto;
-        }
-        if !manual && !auto_update {
-            continue;
-        }
-        let _ = events.send(UpdateEvent::Checking);
-        ctx.request_repaint();
-
-        match updater::check_latest() {
-            Ok(None) => {
-                let _ = events.send(UpdateEvent::UpToDate { manual });
+    while let Ok(request) = commands.recv() {
+        match request {
+            UpdateRequest::Check { manual, automatic } => {
+                if !manual && !automatic { continue; }
+                let _ = events.send(UpdateEvent::Checking);
+                ctx.request_repaint();
+                let event = match updater::check_latest() {
+                    Ok(None) => UpdateEvent::UpToDate { manual },
+                    Ok(Some(info)) => UpdateEvent::Available { info },
+                    Err(error) => UpdateEvent::Failed { manual, message: format!("{error:#}") },
+                };
+                let _ = events.send(event);
             }
-            Ok(Some(info)) => {
-                append_log(
-                    "studio.log",
-                    "INFO",
-                    &format!("Found GitHub release update v{}", info.version),
-                );
-                let _ = events.send(UpdateEvent::Available {
-                    version: info.version,
+            UpdateRequest::Download(info) => {
+                let mut last_report = Instant::now();
+                let result = updater::download_verified_update(&info, |bytes| {
+                    if last_report.elapsed() >= Duration::from_millis(120) || bytes == info.installer_size {
+                        last_report = Instant::now();
+                        events.send(UpdateEvent::Downloading { info: info.clone(), bytes })
+                            .map_err(|_| anyhow::anyhow!("Studio closed"))?;
+                        ctx.request_repaint();
+                    }
+                    Ok(())
                 });
+                let event = match result {
+                    Ok(path) => UpdateEvent::Ready { info, path },
+                    Err(error) => UpdateEvent::Failed { manual: true, message: format!("{error:#}") },
+                };
+                let _ = events.send(event);
             }
-            Err(error) => {
-                append_log(
-                    "studio.log",
-                    "WARN",
-                    &format!("Update check failed: {error:#}"),
-                );
-                let _ = events.send(UpdateEvent::Failed {
-                    manual,
-                    message: error.to_string(),
-                });
+            UpdateRequest::Open { info, path } => {
+                let event = match updater::open_verified_installer(&info, &path) {
+                    Ok(()) => UpdateEvent::Opened { info, path },
+                    Err(error) => UpdateEvent::Failed { manual: true, message: format!("{error:#}") },
+                };
+                let _ = events.send(event);
             }
         }
         ctx.request_repaint();

@@ -50,6 +50,9 @@ jobs:
       - name: Test shared settings
         run: cargo test -p lunareth-shared --locked --target x86_64-pc-windows-msvc
 
+      - name: Test daemon policies
+        run: cargo test -p lunareth-daemon --locked --target x86_64-pc-windows-msvc trim_tests
+
       - name: Test Studio catalog
         run: cargo test -p lunareth-studio --locked --target x86_64-pc-windows-msvc
 
@@ -108,10 +111,10 @@ jobs:
             Verify checksum: `Get-FileHash Lunareth-Setup.exe` should match `SHA256SUMS.txt`.
 
             ### What's New in ${{ github.ref_name }}
-            - Mint Lunareth Wallpaper branding and updated support links.
-            - Eco, Balanced, Quality and Custom modes, with working-set and private-commit telemetry.
-            - Improved video teardown, playlist rotation, and Discover category filters.
-            - Preserved settings backups and corrected the official update repository.
+            - Preview and add openly licensed videos from Discover.
+            - User-approved in-app update downloads with SHA-256 verification and normal Windows Setup.
+            - Optional daemon-only RAM relief above 100 MiB, with a cooldown.
+            - Preserved wallpaper files, preferences and settings backups.
 
             Requires Windows 10 (1809+) or Windows 11 x64. If an antivirus flags a release, do not bypass it. See SECURITY.md for reporting and verification.
         run: |

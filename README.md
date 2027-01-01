@@ -21,7 +21,7 @@
 - Hardware-assisted video playback through Windows Media Foundation; supported codecs depend on Windows.
 - WGSL shader wallpapers, per-display assignment and spanning.
 - Searchable local wallpaper library, favorites, thumbnails and optional hover previews.
-- Discover categories and curated links to MoeWalls, MyLiveWallpapers and WallpaperWaifu. Preview and download on the publisher's website; import the local file in Studio. No scraping or third-party executable installation.
+- Discover native previews and direct library imports from the openly licensed Wikimedia Commons collection; curated publisher links for MoeWalls, MyLiveWallpapers and WallpaperWaifu remain available. Downloaded videos live in Lunareth’s app-data directory. No scraping or third-party executable installation.
 - Timed rotation, shuffle and a selectable rotation playlist.
 - Startup, fullscreen and Battery Saver controls.
 - Process CPU, GPU, working set, private committed memory and dedicated GPU memory readings.
@@ -35,7 +35,7 @@
 | Balanced | Up to 30 FPS, automatic weak-GPU limits |
 | Quality | Up to 60 FPS, no weak-GPU target cap |
 
-Actual frame rate and resource usage depend on the source, hardware, codec and runtime GPU governor. Private commit and working set are different metrics; trimming resident pages is not a leak fix. No new RAM target is claimed until measured on Windows.
+Actual frame rate and resource usage depend on the source, hardware, codec and runtime GPU governor. Private commit and working set are different metrics; trimming resident pages is not a leak fix. Optional RAM relief trims only the daemon working set after three consecutive samples above 100 MiB, with a two-minute cooldown. It may cause page faults and does not reduce private commit or fix a leak. No new RAM target is claimed until measured on Windows.
 
 ### System requirements
 
@@ -47,7 +47,7 @@ Install a new version **over the existing installation**, without uninstalling f
 
 Original media remains at its existing path; do not delete or move it when updating. The old HLSL migration snapshot remains available, but HLSL playback is no longer supported.
 
-To restore settings if necessary, close Studio, exit the tray daemon, make a copy of the current configuration, then restore a known-good backup. The v0.1.5 updater checks this repository's official stable releases and offers a link to review the release. It never silently downloads or runs an installer. v0.1.4 users should install this version manually.
+To restore settings if necessary, close Studio, exit the tray daemon, make a copy of the current configuration, then restore a known-good backup. The v0.1.6 updater checks this repository's official stable releases. In **Settings → Updates**, choose Download update, then Open Windows Setup after SHA-256 verification. Setup remains visible and Windows security checks stay enabled. Existing v0.1.4 and v0.1.5 users install v0.1.6 once manually; future updates can be downloaded from Studio. Discord announcements do not supply executable updates.
 
 ### Security
 
@@ -100,7 +100,7 @@ The installer is written to `dist\Lunareth-Setup.exe`. CI runs Windows checks, p
 
 ### Testing and contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [v0.1.5 validation notes](UPDATE-0.1.5.md). Keep the daemon independent, validate a candidate wallpaper before replacing playback, preserve configuration compatibility and measure performance before claiming improvements.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [v0.1.6 validation notes](UPDATE-0.1.6.md). Keep the daemon independent, validate a candidate wallpaper before replacing playback, preserve configuration compatibility and measure performance before claiming improvements.
 
 ### License and attribution
 
