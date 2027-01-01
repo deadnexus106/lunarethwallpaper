@@ -20,6 +20,7 @@ pub struct Sampler {
     last: Option<(Instant, u64)>,
     last_sample: Option<Instant>,
     counters: Option<Counters>,
+    last_counter_attempt: Option<Instant>,
     values: Telemetry,
 }
 
@@ -29,6 +30,7 @@ impl Sampler {
             last: None,
             last_sample: None,
             counters: None,
+            last_counter_attempt: None,
             values: Telemetry::default(),
         }
     }
@@ -60,7 +62,9 @@ impl Sampler {
             .is_ok()
             {
                 self.values.ram_mb = Some(memory.WorkingSetSize as f64 / 1048576.0);
-                self.values.private_mb = Some(memory.PrivateUsage as f64 / 1048576.0);
+                let private = memory.PrivateUsage as f64 / 1048576.0;
+                self.values.private_mb = Some(private);
+                self.values.peak_private_mb = Some(self.values.peak_private_mb.unwrap_or(private).max(private));
             }
             if GetProcessTimes(process, &mut started, &mut exited, &mut kernel, &mut user).is_ok() {
                 let ticks = |time: FILETIME| {
@@ -77,7 +81,8 @@ impl Sampler {
                 self.last = Some((now, total));
             }
         }
-        if self.counters.is_none() {
+        if self.counters.is_none() && self.last_counter_attempt.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
+            self.last_counter_attempt = Some(now);
             self.counters = Counters::new();
         }
         if let Some(counters) = &self.counters {

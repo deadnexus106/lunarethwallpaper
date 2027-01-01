@@ -215,6 +215,8 @@ pub struct Config {
     pub pause_fullscreen: bool,
     /// Hold the wallpaper while Windows Battery Saver is active.
     pub pause_battery: bool,
+    /// Executable basenames that hold playback while in the foreground.
+    pub pause_apps: Vec<String>,
     /// Persisted configuration format. Missing values in older releases deserialize as zero.
     #[serde(default)]
     pub schema_version: u32,
@@ -230,6 +232,26 @@ pub struct Config {
     /// Pick a random next wallpaper instead of library order.
     #[serde(default)]
     pub shuffle: bool,
+}
+
+/// Normalize exact foreground application rules; no paths or wildcard matching.
+pub fn normalize_pause_apps(apps: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    apps.into_iter().map(|name| name.trim().to_ascii_lowercase())
+        .filter(|name| name.len() <= 128 && name.ends_with(".exe") && name.len() > 4
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b" _-.".contains(&b))
+            && !matches!(name.as_str(), "lunareth-studio.exe" | "lunareth-daemon.exe" | "explorer.exe")
+            && seen.insert(name.clone()))
+        .take(32).collect()
+}
+
+/// Read only the current process's memory counters (MiB).
+pub fn process_memory_mib() -> Option<(f64, f64)> {
+    use windows::Win32::System::{ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX}, Threading::GetCurrentProcess};
+    let mut memory = PROCESS_MEMORY_COUNTERS_EX::default();
+    // SAFETY: The pseudo-handle refers to this process; buffer matches the EX layout.
+    unsafe { GetProcessMemoryInfo(GetCurrentProcess(), (&mut memory as *mut PROCESS_MEMORY_COUNTERS_EX).cast(), std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32).ok()?; }
+    Some((memory.WorkingSetSize as f64 / 1048576.0, memory.PrivateUsage as f64 / 1048576.0))
 }
 
 fn default_true() -> bool {
@@ -257,6 +279,7 @@ impl Default for Config {
             hover_previews: false,
             pause_fullscreen: true,
             pause_battery: false,
+            pause_apps: Vec::new(),
             schema_version: CONFIG_SCHEMA_VERSION,
             auto_update: true,
             auto_trim_memory: false,
@@ -397,6 +420,8 @@ impl Config {
             self.shader_speed = clean_speed;
             changed = true;
         }
+        let clean_apps = normalize_pause_apps(self.pause_apps.clone());
+        if clean_apps != self.pause_apps { self.pause_apps = clean_apps; changed = true; }
         let clean_rotation = self.rotation_minutes.min(1440);
         if clean_rotation != self.rotation_minutes {
             self.rotation_minutes = clean_rotation;
@@ -1125,6 +1150,10 @@ pub struct Telemetry {
     pub private_mb: Option<f64>,
     #[serde(default)]
     pub memory_trims: u64,
+    #[serde(default)]
+    pub peak_private_mb: Option<f64>,
+    #[serde(default)]
+    pub adaptive_scale: Option<f32>,
     pub audio: [f32; 4],
     pub status: String,
     pub error: Option<String>,
@@ -1162,6 +1191,7 @@ pub enum Command {
     SetHotkey(bool),
     SetFullscreenPause(bool),
     SetBatteryPause(bool),
+    SetPauseApps(Vec<String>),
     SetAutoUpdate(bool),
     SetAutoTrimMemory(bool),
     SetHoverPreviews(bool),
@@ -1481,5 +1511,15 @@ mod tests {
         {
             assert!(!report.to_lowercase().contains(&user.to_lowercase()));
         }
+    }
+}
+
+#[cfg(test)]
+mod pause_rule_tests {
+    use super::*;
+    #[test]
+    fn rules_are_exact_bounded_and_deduplicated() {
+        assert_eq!(normalize_pause_apps(vec![" Game.EXE ".into(), "game.exe".into(), "a/b.exe".into(), "*.exe".into(), "explorer.exe".into(), "foo".into()]), vec!["game.exe".to_string()]);
+        assert_eq!(normalize_pause_apps((0..50).map(|i| format!("game{i}.exe")).collect()).len(), 32);
     }
 }
