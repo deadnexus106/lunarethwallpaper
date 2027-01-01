@@ -98,7 +98,7 @@ To package, install Inno Setup 6 or 7 and run:
 .\installer\build.ps1
 ```
 
-The installer is written to `dist\Lunareth-Setup.exe`. CI runs Windows checks, packaging and install/upgrade/uninstall smoke checks; a version tag publishes a GitHub Release and checksum.
+The installer is written to `dist\Lunareth-Setup.exe`. CI runs Windows checks, packaging and install/upgrade/uninstall smoke checks; a version tag prepares a draft GitHub Release with checksum and build manifest. A maintainer publishes only after reviewing the exact candidate and completing the [security release gate](SECURITY.md#release-review-gate).
 
 ### Discover catalog and submissions
 
