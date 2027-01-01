@@ -47,7 +47,11 @@ Install a new version **over the existing installation**, without uninstalling f
 
 Original media remains at its existing path; do not delete or move it when updating. The old HLSL migration snapshot remains available, but HLSL playback is no longer supported.
 
-To restore settings if necessary, close Studio, exit the tray daemon, make a copy of the current configuration, then restore a known-good backup. The v0.1.5 updater checks this repository's official stable releases; v0.1.4 users should install this version manually.
+To restore settings if necessary, close Studio, exit the tray daemon, make a copy of the current configuration, then restore a known-good backup. The v0.1.5 updater checks this repository's official stable releases and offers a link to review the release. It never silently downloads or runs an installer. v0.1.4 users should install this version manually.
+
+### Security
+
+See [SECURITY.md](SECURITY.md) for release checksum verification and antivirus reporting. Keep your antivirus enabled and do not install a flagged build until it has been reviewed.
 
 ### Support
 

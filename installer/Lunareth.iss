@@ -35,7 +35,7 @@ VersionInfoProductVersion={#AppVersion}
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "startup"; Description: "Start Lunareth automatically with Windows"; Flags: checkedonce
+Name: "startup"; Description: "Start Lunareth automatically with Windows"; Flags: unchecked
 
 [Files]
 Source: "..\dist\Lunareth-Release\lunareth-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion
