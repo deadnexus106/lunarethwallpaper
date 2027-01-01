@@ -420,11 +420,17 @@ pub(crate) fn file_url(path: &Path) -> Result<BSTR> {
 impl Drop for Source {
     fn drop(&mut self) {
         // SAFETY: This is the last owner; no engine calls follow Shutdown.
-        let _ = unsafe { self.engine.Shutdown() };
+        unsafe {
+            let _ = self.engine.Pause();
+            let _ = self.engine.Shutdown();
+            // Clear retained bindings and submit deferred D3D11 destruction once at teardown.
+            self.context.ClearState();
+            self.context.Flush();
+        }
     }
 }
 
-fn swapchain_dimensions(target_w: u32, target_h: u32, vid_w: u32, vid_h: u32) -> (u32, u32) {
+fn swapchain_dimensions(target_w: u32, target_h: u32, vid_w: u32, vid_h: u32, profile: lunareth_shared::PerformanceProfile) -> (u32, u32) {
     let tw = target_w.max(2);
     let th = target_h.max(2);
     let mut scale = (f64::from(vid_w) / f64::from(tw))
@@ -432,11 +438,11 @@ fn swapchain_dimensions(target_w: u32, target_h: u32, vid_w: u32, vid_h: u32) ->
         .min(1.0);
     let mut sw = ((f64::from(tw) * scale).round() as u32).clamp(2, tw);
     let mut sh = ((f64::from(th) * scale).round() as u32).clamp(2, th);
-    if dedicated_vram_mb().is_some_and(|mb| mb < 2048) {
+    if profile == lunareth_shared::PerformanceProfile::Eco || (profile != lunareth_shared::PerformanceProfile::Quality && dedicated_vram_mb().is_some_and(|mb| mb < 2048)) {
         let pixels = u64::from(sw) * u64::from(sh);
-        const LITE_MAX_PIXELS: u64 = 1920 * 1080;
-        if pixels > LITE_MAX_PIXELS {
-            scale *= (LITE_MAX_PIXELS as f64 / pixels as f64).sqrt();
+        let max_pixels: u64 = if profile == lunareth_shared::PerformanceProfile::Eco { 1280 * 720 } else { 1920 * 1080 };
+        if pixels > max_pixels {
+            scale *= (max_pixels as f64 / pixels as f64).sqrt();
             sw = ((f64::from(tw) * scale).round() as u32).clamp(2, tw);
             sh = ((f64::from(th) * scale).round() as u32).clamp(2, th);
         }
@@ -446,8 +452,9 @@ fn swapchain_dimensions(target_w: u32, target_h: u32, vid_w: u32, vid_h: u32) ->
 
 pub struct DesktopVideo {
     hwnd: HWND,
-    source: Source,
+    rtvs: [Option<(usize, ID3D11RenderTargetView)>; 2],
     swapchain: IDXGISwapChain1,
+    source: Source,
     target_width: u32,
     target_height: u32,
     video_size: (u32, u32),
@@ -458,7 +465,6 @@ pub struct DesktopVideo {
     paused: bool,
     occluded_paused: bool,
     occlusion_check: (Instant, bool),
-    rtvs: [Option<(usize, ID3D11RenderTargetView)>; 2],
 }
 
 impl DesktopVideo {
@@ -476,7 +482,7 @@ impl DesktopVideo {
         let (source, first_ts) =
             Source::open_ready(playback_path, sound.0, sound.1, true, FIRST_FRAME_TIMEOUT)?;
         let video_size = source.dimensions()?;
-        let (sc_w, sc_h) = swapchain_dimensions(width, height, video_size.0, video_size.1);
+        let (sc_w, sc_h) = swapchain_dimensions(width, height, video_size.0, video_size.1, config.performance);
         // SAFETY: The device and window outlive the swapchain.
         let swapchain = unsafe {
             let dxgi: IDXGIDevice = source.device.cast()?;

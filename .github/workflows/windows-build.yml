@@ -18,6 +18,7 @@ permissions:
 jobs:
   windows-x64:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,6 +29,15 @@ jobs:
           rustup toolchain install stable --profile minimal --component rustfmt
           rustup default stable
           rustup target add x86_64-pc-windows-msvc
+
+      - name: Cache Rust dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
 
       - name: Format build checkout
         run: |
@@ -43,16 +53,17 @@ jobs:
       - name: Test Studio catalog
         run: cargo test -p lunareth-studio --locked --target x86_64-pc-windows-msvc
 
-      - name: Build release executables
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/v'))
+      - name: Build release executables only
+        if: github.event_name == 'workflow_dispatch' && !inputs.build_setup
         run: cargo build --workspace --release --locked --target x86_64-pc-windows-msvc
 
       - name: Build and check installer
-        if: (github.event_name == 'workflow_dispatch' && inputs.build_setup) || startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name != 'workflow_dispatch' || inputs.build_setup
+        timeout-minutes: 25
         run: ./installer/ci-build.ps1
 
       - name: Attach installer and checksum
-        if: (github.event_name == 'workflow_dispatch' && inputs.build_setup) || startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name != 'workflow_dispatch' || inputs.build_setup
         uses: actions/upload-artifact@v4
         with:
           name: Lunareth-win-x64
@@ -86,10 +97,10 @@ jobs:
             Verify checksum: `Get-FileHash Lunareth-Setup.exe` should match `SHA256SUMS.txt`.
 
             ### What's New in ${{ github.ref_name }}
-            - Removed HLSL wallpapers, example seeding, and the bundled DXC toolchain. WGSL remains supported.
-            - Added Discover with curated wallpaper listings from three external collections.
-            - Simplified Studio styling, lowered preview workload, and bounded the thumbnail cache.
-            - Added versioned settings migration, last-known-good configuration backups and pre-install backup checks.
+            - Mint Lunareth Wallpaper branding and updated support links.
+            - Eco, Balanced, Quality and Custom modes, with working-set and private-commit telemetry.
+            - Improved video teardown, playlist rotation, and Discover category filters.
+            - Preserved settings backups and corrected the official update repository.
 
             Requires Windows 10 (1809+) or Windows 11 x64. Unsigned releases may trigger generic heuristic notices in some AV scanners while building reputation.
         run: |

@@ -9,7 +9,7 @@ use windows::{
         Foundation::FILETIME,
         System::{
             Performance::*,
-            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX},
             Threading::{GetCurrentProcess, GetProcessTimes},
         },
     },
@@ -42,7 +42,7 @@ impl Sampler {
             return &self.values;
         }
         self.last_sample = Some(now);
-        let mut memory = PROCESS_MEMORY_COUNTERS::default();
+        let mut memory = PROCESS_MEMORY_COUNTERS_EX::default();
         let (mut started, mut exited, mut kernel, mut user) = (
             FILETIME::default(),
             FILETIME::default(),
@@ -54,12 +54,13 @@ impl Sampler {
             let process = GetCurrentProcess();
             if GetProcessMemoryInfo(
                 process,
-                &mut memory,
-                size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                (&mut memory as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+                size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
             )
             .is_ok()
             {
                 self.values.ram_mb = Some(memory.WorkingSetSize as f64 / 1048576.0);
+                self.values.private_mb = Some(memory.PrivateUsage as f64 / 1048576.0);
             }
             if GetProcessTimes(process, &mut started, &mut exited, &mut kernel, &mut user).is_ok() {
                 let ticks = |time: FILETIME| {

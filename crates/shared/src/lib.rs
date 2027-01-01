@@ -58,6 +58,36 @@ impl Fps {
     }
 }
 
+/// Custom preserves the previous per-wallpaper FPS and adaptive GPU settings.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum PerformanceProfile {
+    #[default]
+    Custom,
+    Eco,
+    Balanced,
+    Quality,
+}
+
+impl PerformanceProfile {
+    pub const ALL: [Self; 4] = [Self::Custom, Self::Eco, Self::Balanced, Self::Quality];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Custom => "Custom",
+            Self::Eco => "Eco",
+            Self::Balanced => "Balanced",
+            Self::Quality => "Quality",
+        }
+    }
+    pub fn fps_cap(self, lite: bool) -> f64 {
+        match self {
+            Self::Eco => 15.0,
+            Self::Balanced => 30.0,
+            Self::Quality => 60.0,
+            Self::Custom => if lite { 30.0 } else { 60.0 },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum Scaling {
     #[default]
@@ -168,6 +198,9 @@ pub struct Config {
     pub muted: bool,
     pub volume: u8,
     pub fps: Fps,
+    pub performance: PerformanceProfile,
+    /// Empty means rotate through the entire library.
+    pub playlist: Vec<String>,
     pub scaling: Scaling,
     pub audio_reactive: bool,
     pub audio_gain: f32,
@@ -209,6 +242,8 @@ impl Default for Config {
             muted: false,
             volume: 80,
             fps: Fps::Auto,
+            performance: PerformanceProfile::Custom,
+            playlist: Vec::new(),
             scaling: Scaling::Fill,
             audio_reactive: false,
             audio_gain: 1.0,
@@ -251,11 +286,16 @@ impl Config {
 
     /// Return the next wallpaper after `current`, in library order or shuffled.
     pub fn next_after(&self, current: &str, shuffle: bool, seed: u64) -> Option<String> {
-        let len = self.library.len();
+        let candidates: Vec<_> = if self.playlist.is_empty() {
+            self.library.iter().collect()
+        } else {
+            self.playlist.iter().filter_map(|id| self.wallpaper(id)).collect()
+        };
+        let len = candidates.len();
         if len == 0 {
             return None;
         }
-        let current_index = self.library.iter().position(|item| item.id == current);
+        let current_index = candidates.iter().position(|item| item.id == current);
         let index = if shuffle && len > 1 {
             let step = 1 + (seed % (len as u64 - 1)) as usize;
             match current_index {
@@ -265,7 +305,12 @@ impl Config {
         } else {
             current_index.map_or(0, |index| (index + 1) % len)
         };
-        Some(self.library[index].id.clone())
+        Some(candidates[index].id.clone())
+    }
+
+    pub fn rotation_count(&self) -> usize {
+        if self.playlist.is_empty() { self.library.len() }
+        else { self.playlist.iter().filter(|id| self.wallpaper(id).is_some()).count() }
     }
 
     pub fn load() -> Result<Self> {
@@ -398,6 +443,10 @@ impl Config {
         if self.library.len() != before_lib {
             changed = true;
         }
+        let before_playlist = self.playlist.len();
+        let mut seen = std::collections::HashSet::new();
+        self.playlist.retain(|id| self.library.iter().any(|item| item.id == *id) && seen.insert(id.clone()));
+        changed |= before_playlist != self.playlist.len();
         let before_assign = self.assignments.len();
         self.assignments.retain(|display, id| {
             !display.is_empty()
@@ -1067,6 +1116,8 @@ pub struct Telemetry {
     pub gpu: Option<f64>,
     pub vram_mb: Option<f64>,
     pub ram_mb: Option<f64>,
+    #[serde(default)]
+    pub private_mb: Option<f64>,
     pub audio: [f32; 4],
     pub status: String,
     pub error: Option<String>,
@@ -1093,6 +1144,8 @@ pub enum Command {
     SetVolume(u8),
     SetMuted(bool),
     SetFps(Fps),
+    SetPerformance(PerformanceProfile),
+    SetPlaylist(Vec<String>),
     SetScaling(Scaling),
     SetAudio(bool),
     SetAudioGain(f32),
@@ -1181,6 +1234,37 @@ pub fn write_message<T: Serialize>(mut stream: &Stream, message: &T) -> Result<(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn performance_and_playlist_are_backward_compatible() {
+        let config: Config = serde_json::from_str(r#"{"volume":42,"fps":"Sixty"}"#).unwrap();
+        assert_eq!(config.performance, PerformanceProfile::Custom);
+        assert_eq!(config.fps, Fps::Sixty);
+        assert!(config.playlist.is_empty());
+        assert_eq!(config.volume, 42);
+        assert_eq!(PerformanceProfile::Eco.fps_cap(false), 15.0);
+        assert_eq!(PerformanceProfile::Balanced.fps_cap(false), 30.0);
+        assert_eq!(PerformanceProfile::Quality.fps_cap(true), 60.0);
+        let roundtrip: Config = serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
+        assert_eq!(roundtrip.fps, Fps::Sixty);
+    }
+
+    #[test]
+    fn rotation_playlist_limits_next_and_shuffle() {
+        let mut config = Config::default();
+        for id in ["a", "b", "c"] {
+            config.library.push(Wallpaper {
+                id: id.into(), title: id.into(), kind: Kind::Mp4,
+                path: Some(PathBuf::from(format!("C:/Wallpapers/{id}.mp4"))),
+                favorite: false, width: 1920, height: 1080, fps: Some(30.0), thumbnail: None,
+            });
+        }
+        config.playlist = vec!["c".into(), "a".into()];
+        assert_eq!(config.rotation_count(), 2);
+        assert_eq!(config.next_after("c", false, 0).as_deref(), Some("a"));
+        assert_eq!(config.next_after("a", true, 123).as_deref(), Some("c"));
+        assert_eq!(config.next_after("b", false, 0).as_deref(), Some("c"));
+    }
 
     #[test]
     fn safe_id_and_regular_path() {

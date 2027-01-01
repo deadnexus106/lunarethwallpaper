@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "lunareth-wallpaper",
+  "name": "Lunareth Wallpaper",
+  "publisher": "Lunareth Studios",
+  "description": "Native Windows live wallpaper engine for local videos and WGSL shaders.",
+  "accent": "#BAFFE5",
+  "icon": "assets/brand/lunareth_logo_512.png",
+  "banner": "assets/brand/social-preview.png",
+  "repository": "deadnexus106/lunarethwallpaper",
+  "platforms": ["windows-x64"],
+  "minimum_windows_build": 17763,
+  "installer": "Lunareth-Setup.exe",
+  "checksums": "SHA256SUMS.txt",
+  "release_channel": "stable",
+  "support": "https://discord.gg/AjU9quJH3M",
+  "documentation": "https://github.com/deadnexus106/lunarethwallpaper#for-users"
+}

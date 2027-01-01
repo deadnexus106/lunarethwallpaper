@@ -408,7 +408,7 @@ pub(crate) fn open_url(url: &str) -> anyhow::Result<()> {
 }
 
 fn open_discord() -> anyhow::Result<()> {
-    open_url("https://discord.gg/wKncq53GpF")
+    open_url("https://discord.gg/AjU9quJH3M")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -527,6 +527,7 @@ struct Studio {
     search: String,
     discover_search: String,
     discover_source: usize,
+    discover_category: usize,
     focus_search: bool,
     selected: String,
     target: String,
@@ -576,6 +577,7 @@ impl Studio {
             search: String::new(),
             discover_search: String::new(),
             discover_source: 0,
+            discover_category: 0,
             focus_search: false,
             selected: config.current.clone(),
             target: String::new(),
@@ -957,8 +959,8 @@ impl Studio {
             ui.painter(),
             pos2(brand_x, r.center().y),
             Align2::LEFT_CENTER,
-            "Lunareth",
-            19.0,
+            "Lunareth Wallpaper",
+            17.0,
             TEXT,
         );
         let controls_w = 3.0 * 44.0;
@@ -973,7 +975,7 @@ impl Studio {
             pill_w,
             36.0,
         );
-        if pill.left() > brand_x + 126.0 {
+        if pill.left() > brand_x + 172.0 {
             style::glass(ui.painter(), pill, 18);
             let dot = pos2(pill.left() + 19.0, pill.center().y);
             ui.painter().circle_filled(
@@ -1273,7 +1275,7 @@ impl Studio {
         let overlay = child(ui, root, "drop-overlay");
         overlay
             .painter()
-            .rect_filled(root, 0.0, Color32::from_rgba_unmultiplied(5, 9, 18, 208));
+            .rect_filled(root, 0.0, Color32::from_rgba_unmultiplied(11, 12, 13, 208));
         let card = Rect::from_center_size(root.center(), vec2(420.0, 196.0));
         style::soft_shadow(overlay.painter(), card, 20);
         style::panel(overlay.painter(), card, 20);
