@@ -33,7 +33,7 @@ if ($setupLength -gt $maxSetupBytes) {
 $checksum = (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant()
 
 $arguments = '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
-$install = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+$install = Start-Process -FilePath $setup -ArgumentList ($arguments + '/TASKS=startup') -Wait -PassThru -WindowStyle Hidden
 if ($install.ExitCode -ne 0) { throw "Lunareth installation failed: $($install.ExitCode)" }
 
 $app = Join-Path $env:LOCALAPPDATA 'Programs\Lunareth'
@@ -99,3 +99,15 @@ if ((Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant() -ne $checksum) {
     throw 'Setup hash changed during verification'
 }
 "$checksum *Lunareth-Setup.exe" | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
+
+# Publish separately inspectable components and the exact source revision.
+$componentManifest = @(
+    "Source commit: $env:GITHUB_SHA"
+    "Build run: $env:GITHUB_RUN_ID"
+    "Setup SHA-256: $checksum"
+    foreach ($name in @('lunareth-daemon.exe', 'lunareth-studio.exe')) {
+        $file = Join-Path $stage $name
+        "$((Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()) *$name"
+    }
+)
+$componentManifest | Set-Content -LiteralPath (Join-Path $dist 'BUILD-INFO.txt') -Encoding ascii

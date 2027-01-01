@@ -33,3 +33,9 @@ memory leak existed or that memory targets have been met. Shared graphics device
 reuse requires separate measured validation. The native UI retains its dark
 theme and system fonts. Direct third-party downloading and publisher thumbnails
 require authorized provider integration and are not part of this candidate.
+
+### Security review changes
+
+- Automatic update checks notify the user; installation is manual via the official release page.
+- Startup is opt-in for new installations. Existing configuration is retained.
+- Windows CI produces a component artifact with SHA-256 hashes and source commit for independent review. These checks do not establish that a file is malware-free.

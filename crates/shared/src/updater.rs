@@ -1,13 +1,11 @@
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use windows::{
     Win32::{
         Foundation::NTSTATUS,
@@ -29,7 +27,6 @@ const CHECKSUM_ASSET_NAME: &str = "SHA256SUMS.txt";
 const MIN_INSTALLER_BYTES: u64 = 1_000_000;
 const MAX_INSTALLER_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_API_BYTES: usize = 512 * 1024;
-const RETRY_COOLDOWN_SECS: u64 = 15 * 60;
 const MAX_REDIRECTS: usize = 5;
 const TRUSTED_HOSTS: [&str; 4] = [
     "api.github.com",
@@ -104,12 +101,6 @@ struct ReleaseAsset {
     size: u64,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
-struct UpdateStateFile {
-    last_version: String,
-    attempted_at_secs: u64,
-}
-
 pub fn updates_dir() -> Result<PathBuf> {
     if let Some(local) = std::env::var_os("LOCALAPPDATA")
         && !local.is_empty()
@@ -134,7 +125,7 @@ pub fn is_trusted_github_url(url: &str) -> bool {
         return false;
     };
     let host_port = rest.split('/').next().unwrap_or("");
-    let host = host_port.split(':').next().unwrap_or("");
+    let host = host_port.strip_suffix(":443").unwrap_or(host_port);
     if host.is_empty() || host.contains('@') {
         return false;
     }
@@ -212,44 +203,6 @@ pub fn cleanup_old_updates() {
     }
 }
 
-pub fn recently_failed(version: &str) -> bool {
-    let Ok(path) = updates_dir().map(|d| d.join("state.json")) else {
-        return false;
-    };
-    let Ok(raw) = fs::read_to_string(path) else {
-        return false;
-    };
-    let Ok(state) = serde_json::from_str::<UpdateStateFile>(&raw) else {
-        return false;
-    };
-    if state.last_version != version {
-        return false;
-    }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    now.saturating_sub(state.attempted_at_secs) < RETRY_COOLDOWN_SECS
-}
-
-pub fn record_attempt(version: &str) {
-    let Ok(dir) = updates_dir() else {
-        return;
-    };
-    let _ = fs::create_dir_all(&dir);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let state = UpdateStateFile {
-        last_version: version.to_string(),
-        attempted_at_secs: now,
-    };
-    if let Ok(data) = serde_json::to_vec_pretty(&state) {
-        let _ = fs::write(dir.join("state.json"), data);
-    }
-}
-
 pub fn check_latest() -> Result<Option<UpdateInfo>> {
     let current = Version::parse(CURRENT_VERSION)
         .with_context(|| format!("Invalid current version {CURRENT_VERSION}"))?;
@@ -296,97 +249,6 @@ pub fn check_latest() -> Result<Option<UpdateInfo>> {
         expected_sha256,
         notes: release.body.unwrap_or_default(),
     }))
-}
-
-pub fn download_and_verify(
-    info: &UpdateInfo,
-    mut on_progress: impl FnMut(u64, u64),
-) -> Result<PathBuf> {
-    if !is_trusted_github_url(&info.installer_url) {
-        bail!("Untrusted installer download URL");
-    }
-    let dir = updates_dir()?;
-    fs::create_dir_all(&dir)?;
-    let final_path = dir.join(format!("Lunareth-Setup-{}.exe", info.version));
-    if let Ok(meta) = fs::metadata(&final_path)
-        && meta.is_file()
-        && meta.len() >= MIN_INSTALLER_BYTES
-        && meta.len() <= MAX_INSTALLER_BYTES
-        && verify_pe_and_sha256(&final_path, &info.expected_sha256).is_ok()
-    {
-        on_progress(meta.len(), meta.len());
-        return Ok(final_path);
-    }
-    let part_path = dir.join(format!("Lunareth-Setup-{}.exe.part", info.version));
-    let _ = fs::remove_file(&part_path);
-    let download_res = (|| -> Result<()> {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&part_path)?;
-        let expected_total = info.installer_size;
-        let written = stream_https_to_writer(&info.installer_url, &mut file, |done, total| {
-            on_progress(done, total.max(expected_total));
-        })?;
-        file.sync_all()?;
-        drop(file);
-        if written < MIN_INSTALLER_BYTES || written > MAX_INSTALLER_BYTES {
-            bail!("Downloaded installer size ({written} bytes) is out of bounds");
-        }
-        verify_pe_and_sha256(&part_path, &info.expected_sha256)?;
-        if final_path.exists() {
-            let _ = fs::remove_file(&final_path);
-        }
-        fs::rename(&part_path, &final_path)?;
-        Ok(())
-    })();
-    if download_res.is_err() {
-        let _ = fs::remove_file(&part_path);
-    }
-    download_res?;
-    Ok(final_path)
-}
-
-pub fn verify_pe_and_sha256(path: &Path, expected_hex: &str) -> Result<()> {
-    let mut header = [0u8; 2];
-    let mut file = File::open(path)?;
-    file.read_exact(&mut header)
-        .context("Read executable header")?;
-    if &header != b"MZ" {
-        bail!("Downloaded file is not a valid Windows executable");
-    }
-    drop(file);
-    let actual = sha256_file_cng(path)?;
-    if !actual.eq_ignore_ascii_case(expected_hex) {
-        bail!("Installer SHA-256 verification failed (expected {expected_hex}, got {actual})");
-    }
-    Ok(())
-}
-
-pub fn launch_silent_installer(installer_path: &Path) -> Result<()> {
-    let validated = crate::validate_local_file(installer_path, Some(MAX_INSTALLER_BYTES))?;
-    let name = validated
-        .file_name()
-        .and_then(|n| n.to_str())
-        .context("Invalid installer filename")?;
-    anyhow::ensure!(
-        name.starts_with("Lunareth-Setup-") && name.ends_with(".exe"),
-        "Unexpected updater executable name"
-    );
-    Command::new(&validated)
-        .args([
-            "/VERYSILENT",
-            "/SUPPRESSMSGBOXES",
-            "/NORESTART",
-            "/RELAUNCHSTUDIO=1",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("Start silent update installer")?;
-    Ok(())
 }
 
 pub fn sha256_file_cng(path: &Path) -> Result<String> {
@@ -548,9 +410,7 @@ fn query_status_and_location(
 
 fn fetch_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    stream_https_to_writer(url, &mut out, |done, _| {
-        let _ = done;
-    })?;
+    stream_https_to_writer(url, &mut out, max_bytes as u64)?;
     if out.len() > max_bytes {
         bail!("Response exceeded {max_bytes} byte limit");
     }
@@ -560,7 +420,7 @@ fn fetch_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>> {
 fn stream_https_to_writer<W: Write>(
     url: &str,
     writer: &mut W,
-    mut on_progress: impl FnMut(u64, u64),
+    max_bytes: u64,
 ) -> Result<u64> {
     let agent = wide_null(&format!("Lunareth/{CURRENT_VERSION}"));
     // SAFETY: Creates a WinHTTP session with OS proxy auto-detection.
@@ -641,7 +501,7 @@ fn stream_https_to_writer<W: Write>(
         if status != 200 {
             bail!("GitHub returned HTTP {status}");
         }
-        if content_length > MAX_INSTALLER_BYTES {
+        if content_length > max_bytes {
             bail!("Download size ({content_length} bytes) exceeds limit");
         }
 
@@ -662,11 +522,10 @@ fn stream_https_to_writer<W: Write>(
                 break;
             }
             total_read = total_read.saturating_add(u64::from(bytes_read));
-            if total_read > MAX_INSTALLER_BYTES {
+            if total_read > max_bytes {
                 bail!("Download exceeded {MAX_INSTALLER_BYTES} byte limit");
             }
             writer.write_all(&buf[..bytes_read as usize])?;
-            on_progress(total_read, content_length);
         }
         return Ok(total_read);
     }
@@ -729,6 +588,8 @@ mod tests {
         assert!(!is_trusted_github_url(
             "https://github.com@evil.com/Lunareth-Setup.exe"
         ));
+        assert!(!is_trusted_github_url("https://github.com:8443/file"));
+        assert!(!is_trusted_github_url("https://github.com:443@evil.com/file"));
     }
 
     #[test]

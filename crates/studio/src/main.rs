@@ -473,16 +473,8 @@ enum Dialog {
 enum UpdateState {
     Idle,
     Checking,
-    Downloading {
-        version: String,
-        downloaded: u64,
-        total: u64,
-    },
-    Installing {
-        version: String,
-    },
     UpToDate,
-    PortableAvailable {
+    Available {
         version: String,
     },
     Failed(String),
@@ -490,19 +482,10 @@ enum UpdateState {
 
 enum UpdateEvent {
     Checking,
-    Downloading {
-        version: String,
-        downloaded: u64,
-        total: u64,
-    },
-    ReadyToInstall {
-        version: String,
-        installer_path: PathBuf,
-    },
     UpToDate {
         manual: bool,
     },
-    PortableAvailable {
+    Available {
         version: String,
     },
     Failed {
@@ -545,7 +528,6 @@ struct Studio {
     update_events: mpsc::Receiver<UpdateEvent>,
     update_state: UpdateState,
     auto_check_sent: bool,
-    pending_install: Option<(String, PathBuf, Instant)>,
     volume: u8,
     gain: f32,
     speed: f32,
@@ -602,7 +584,6 @@ impl Studio {
             update_events,
             update_state: UpdateState::Idle,
             auto_check_sent: false,
-            pending_install: None,
             transparent,
             status_poll: Instant::now(),
         }
@@ -642,68 +623,12 @@ impl Studio {
         if matches!(
             self.update_state,
             UpdateState::Checking
-                | UpdateState::Downloading { .. }
-                | UpdateState::Installing { .. }
         ) {
             return;
         }
         if self.update_cmds.send((manual, auto_update)).is_err() && manual {
             self.update_state = UpdateState::Failed("Update worker stopped".into());
         }
-    }
-
-    fn draw_update_overlay(&self, ctx: &Context) {
-        let UpdateState::Installing { version } = &self.update_state else {
-            return;
-        };
-        let screen = ctx.content_rect();
-        let _ = egui::Area::new(egui::Id::unique("lunareth-update-scrim"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                let (r, _) = ui.allocate_exact_size(screen.size(), Sense::hover());
-                ui.painter()
-                    .rect_filled(r, 0.0, Color32::from_black_alpha(168));
-            });
-        let card = rect(
-            screen.center().x - 205.0,
-            screen.center().y - 78.0,
-            410.0,
-            156.0,
-        );
-        let _ = egui::Area::new(egui::Id::unique("lunareth-update-card"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(card.min)
-            .show(ctx, |ui| {
-                let (r, _) = ui.allocate_exact_size(card.size(), Sense::hover());
-                style::soft_shadow(ui.painter(), r, 18);
-                style::panel(ui.painter(), r, 18);
-                style::spinner(ui, pos2(r.left() + 48.0, r.top() + 62.0), 12.0, ACCENT);
-                style::text_sb(
-                    ui.painter(),
-                    pos2(r.left() + 78.0, r.top() + 50.0),
-                    Align2::LEFT_CENTER,
-                    &format!("Installing Lunareth v{version}"),
-                    16.5,
-                    TEXT,
-                );
-                style::text(
-                    ui.painter(),
-                    pos2(r.left() + 78.0, r.top() + 79.0),
-                    Align2::LEFT_CENTER,
-                    "Applying the verified update.",
-                    12.0,
-                    MUTED,
-                );
-                style::text(
-                    ui.painter(),
-                    pos2(r.left() + 78.0, r.top() + 101.0),
-                    Align2::LEFT_CENTER,
-                    "Studio will reopen automatically.",
-                    12.0,
-                    MUTED,
-                );
-            });
     }
 
     fn command(&mut self, command: Command) {
@@ -1404,27 +1329,6 @@ impl eframe::App for Studio {
                 UpdateEvent::Checking => {
                     self.update_state = UpdateState::Checking;
                 }
-                UpdateEvent::Downloading {
-                    version,
-                    downloaded,
-                    total,
-                } => {
-                    self.update_state = UpdateState::Downloading {
-                        version,
-                        downloaded,
-                        total,
-                    };
-                }
-                UpdateEvent::ReadyToInstall {
-                    version,
-                    installer_path,
-                } => {
-                    self.update_state = UpdateState::Installing {
-                        version: version.clone(),
-                    };
-                    self.pending_install = Some((version, installer_path, Instant::now()));
-                    ctx.request_repaint_after(Duration::from_millis(50));
-                }
                 UpdateEvent::UpToDate { manual } => {
                     self.update_state = UpdateState::UpToDate;
                     if manual {
@@ -1432,8 +1336,8 @@ impl eframe::App for Studio {
                             Some(("Lunareth is up to date.".into(), false, Instant::now()));
                     }
                 }
-                UpdateEvent::PortableAvailable { version } => {
-                    self.update_state = UpdateState::PortableAvailable { version };
+                UpdateEvent::Available { version } => {
+                    self.update_state = UpdateState::Available { version };
                 }
                 UpdateEvent::Failed { manual, message } => {
                     if manual {
@@ -1448,29 +1352,6 @@ impl eframe::App for Studio {
                         self.update_state = UpdateState::Idle;
                     }
                 }
-            }
-        }
-        if let Some((version, installer_path, queued_at)) = self.pending_install.clone() {
-            if queued_at.elapsed() >= Duration::from_millis(180) {
-                self.pending_install = None;
-                append_log(
-                    "studio.log",
-                    "INFO",
-                    &format!("Handing off to silent installer for v{version}"),
-                );
-                match updater::launch_silent_installer(&installer_path) {
-                    Ok(()) => {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                    Err(error) => {
-                        let message = format!("Could not start update installer: {error}");
-                        append_log("studio.log", "ERROR", &message);
-                        self.update_state = UpdateState::Failed(message.clone());
-                        self.notice = Some((message, true, Instant::now()));
-                    }
-                }
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(50));
             }
         }
         let drops = ctx.input(|i| {
@@ -1656,7 +1537,6 @@ impl eframe::App for Studio {
             self.inspector(&mut child(ui, right, "inspector"), right);
         }
         self.draw_dialog(ui.ctx());
-        self.draw_update_overlay(ui.ctx());
         self.notifications(ui, center);
         if !ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false)) {
             resize_borders(ui, root);
@@ -1849,81 +1729,9 @@ fn update_worker(
                     "INFO",
                     &format!("Found GitHub release update v{}", info.version),
                 );
-                if !updater::is_installed_copy() {
-                    let _ = events.send(UpdateEvent::PortableAvailable {
-                        version: info.version,
-                    });
-                    ctx.request_repaint();
-                    continue;
-                }
-                if !manual && updater::recently_failed(&info.version) {
-                    append_log(
-                        "studio.log",
-                        "WARN",
-                        &format!(
-                            "Skipping auto-update to v{} due to recent failed attempt",
-                            info.version
-                        ),
-                    );
-                    let _ = events.send(UpdateEvent::UpToDate { manual: false });
-                    ctx.request_repaint();
-                    continue;
-                }
-
-                updater::record_attempt(&info.version);
-                let _ = events.send(UpdateEvent::Downloading {
-                    version: info.version.clone(),
-                    downloaded: 0,
-                    total: info.installer_size,
+                let _ = events.send(UpdateEvent::Available {
+                    version: info.version,
                 });
-                ctx.request_repaint();
-
-                let mut last_report = Instant::now();
-                let mut last_bytes = 0u64;
-                let download_result = updater::download_and_verify(&info, |downloaded, total| {
-                    if downloaded.saturating_sub(last_bytes) >= 128 * 1024
-                        || last_report.elapsed() >= Duration::from_millis(120)
-                        || (total > 0 && downloaded >= total)
-                    {
-                        last_bytes = downloaded;
-                        last_report = Instant::now();
-                        let _ = events.send(UpdateEvent::Downloading {
-                            version: info.version.clone(),
-                            downloaded,
-                            total,
-                        });
-                        ctx.request_repaint();
-                    }
-                });
-
-                match download_result {
-                    Ok(installer_path) => {
-                        append_log(
-                            "studio.log",
-                            "INFO",
-                            &format!(
-                                "Downloaded and verified installer for v{} at {}",
-                                info.version,
-                                installer_path.display()
-                            ),
-                        );
-                        let _ = events.send(UpdateEvent::ReadyToInstall {
-                            version: info.version,
-                            installer_path,
-                        });
-                    }
-                    Err(error) => {
-                        append_log(
-                            "studio.log",
-                            "ERROR",
-                            &format!("Update download/verification failed: {error:#}"),
-                        );
-                        let _ = events.send(UpdateEvent::Failed {
-                            manual,
-                            message: error.to_string(),
-                        });
-                    }
-                }
             }
             Err(error) => {
                 append_log(

@@ -1269,8 +1269,8 @@ impl Studio {
             let auto_update = self.snapshot.config.auto_update;
             if setting_row(
                 ui,
-                "Automatic Updates",
-                Some("Check and install verified updates on launch."),
+                "Automatic Update Checks",
+                Some("Check for new releases on launch. Installation is always manual."),
                 auto_update,
             ) {
                 self.command(Command::SetAutoUpdate(!auto_update));
@@ -1285,8 +1285,6 @@ impl Studio {
             let busy = matches!(
                 self.update_state,
                 UpdateState::Checking
-                    | UpdateState::Downloading { .. }
-                    | UpdateState::Installing { .. }
             );
             let (btn_row, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
@@ -1321,58 +1319,16 @@ impl Studio {
                         SOFT,
                     );
                 }
-                UpdateState::Downloading {
-                    version,
-                    downloaded,
-                    total,
-                } => {
-                    let fraction = if *total > 0 {
-                        (*downloaded as f32 / *total as f32).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    let (r, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
-                    style::text(
-                        ui.painter(),
-                        pos2(r.left() + 2.0, r.top() + 10.0),
-                        Align2::LEFT_CENTER,
-                        &format!("Downloading v{version}"),
-                        11.8,
-                        SOFT,
-                    );
-                    style::text_sb(
-                        ui.painter(),
-                        pos2(r.right() - 2.0, r.top() + 10.0),
-                        Align2::RIGHT_CENTER,
-                        &format!(
-                            "{:.1} / {:.1} MB",
-                            *downloaded as f64 / 1_048_576.0,
-                            (*total).max(1) as f64 / 1_048_576.0
-                        ),
-                        10.8,
-                        MUTED,
-                    );
-                    style::progress(
-                        ui.painter(),
-                        rect(r.left(), r.top() + 24.0, r.width(), 8.0),
-                        fraction,
-                    );
-                }
-                UpdateState::Installing { version } => {
-                    state_text(ui, &format!("Installing v{version}…"), ACCENT);
-                }
                 UpdateState::UpToDate => {
                     state_text(ui, "You are running the latest Lunareth release.", SUCCESS);
                 }
-                UpdateState::PortableAvailable { version } => {
-                    state_text(
-                        ui,
-                        &format!(
-                            "v{version} is available on GitHub. Run Setup to update a portable copy."
-                        ),
-                        WARN,
-                    );
+                UpdateState::Available { version } => {
+                    state_text(ui, &format!("Lunareth v{version} is available."), WARN);
+                    if ui.button("Review official release").clicked()
+                        && let Err(error) = open_url("https://github.com/deadnexus106/lunarethwallpaper/releases/latest")
+                    {
+                        self.notice = Some((error.to_string(), true, Instant::now()));
+                    }
                 }
                 UpdateState::Failed(message) => {
                     state_text(ui, message, DANGER);

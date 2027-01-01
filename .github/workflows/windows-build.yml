@@ -72,6 +72,17 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
+      - name: Attach components for independent security review
+        if: github.event_name != 'workflow_dispatch' || inputs.build_setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lunareth-components
+          path: |
+            dist/Lunareth-Release/lunareth-daemon.exe
+            dist/Lunareth-Release/lunareth-studio.exe
+            dist/BUILD-INFO.txt
+          if-no-files-found: error
+
   release:
     needs: windows-x64
     if: startsWith(github.ref, 'refs/tags/v')
@@ -102,7 +113,7 @@ jobs:
             - Improved video teardown, playlist rotation, and Discover category filters.
             - Preserved settings backups and corrected the official update repository.
 
-            Requires Windows 10 (1809+) or Windows 11 x64. Unsigned releases may trigger generic heuristic notices in some AV scanners while building reputation.
+            Requires Windows 10 (1809+) or Windows 11 x64. If an antivirus flags a release, do not bypass it. See SECURITY.md for reporting and verification.
         run: |
           printf '%s\n' "$NOTES" > release-notes.md
           gh release view "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
