@@ -9,7 +9,7 @@ use windows::{
         Foundation::FILETIME,
         System::{
             Performance::*,
-            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX},
+            ProcessStatus::{EmptyWorkingSet, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX},
             Threading::{GetCurrentProcess, GetProcessTimes},
         },
     },
@@ -183,5 +183,76 @@ impl Drop for Counters {
     fn drop(&mut self) {
         // SAFETY: Closing the query closes its counters.
         let _ = unsafe { PdhCloseQuery(self.query) };
+    }
+}
+
+
+const TRIM_THRESHOLD: usize = 100 * 1024 * 1024;
+const TRIM_SAMPLE: Duration = Duration::from_secs(5);
+const TRIM_COOLDOWN: Duration = Duration::from_secs(120);
+
+#[derive(Default)]
+pub struct MemoryTrim {
+    last_sample: Option<Instant>,
+    last_attempt: Option<Instant>,
+    high_samples: u8,
+    pub successful: u64,
+}
+
+impl MemoryTrim {
+    fn should_trim(&mut self, now: Instant, bytes: usize) -> bool {
+        self.high_samples = if bytes >= TRIM_THRESHOLD {
+            self.high_samples.saturating_add(1)
+        } else { 0 };
+        if self.high_samples < 3 || self.last_attempt.is_some_and(|last| now.saturating_duration_since(last) < TRIM_COOLDOWN) {
+            return false;
+        }
+        self.last_attempt = Some(now);
+        self.high_samples = 0;
+        true
+    }
+
+    pub fn tick(&mut self, enabled: bool, now: Instant) {
+        if !enabled {
+            self.high_samples = 0;
+            self.last_sample = None;
+            return;
+        }
+        if self.last_sample.is_some_and(|last| now.saturating_duration_since(last) < TRIM_SAMPLE) { return; }
+        self.last_sample = Some(now);
+        let mut memory = PROCESS_MEMORY_COUNTERS_EX::default();
+        // Only query or trim this daemon, using documented Win32 APIs.
+        let process = unsafe { GetCurrentProcess() };
+        if unsafe { GetProcessMemoryInfo(process, (&mut memory as *mut PROCESS_MEMORY_COUNTERS_EX).cast(), size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32) }.is_err() {
+            self.high_samples = 0;
+            return;
+        }
+        if self.should_trim(now, memory.WorkingSetSize) {
+            match unsafe { EmptyWorkingSet(process) } {
+                Ok(()) => {
+                    self.successful = self.successful.saturating_add(1);
+                    lunareth_shared::append_log("daemon.log", "INFO", "Optional daemon working-set trim completed");
+                }
+                Err(error) => lunareth_shared::append_log("daemon.log", "WARN", &format!("Working-set trim failed: {error}")),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod trim_tests {
+    use super::*;
+    #[test]
+    fn needs_three_high_samples_and_respects_cooldown() {
+        let t = Instant::now();
+        let mut trim = MemoryTrim::default();
+        assert!(!trim.should_trim(t, TRIM_THRESHOLD));
+        assert!(!trim.should_trim(t + TRIM_SAMPLE, TRIM_THRESHOLD));
+        assert!(trim.should_trim(t + TRIM_SAMPLE * 2, TRIM_THRESHOLD));
+        assert!(!trim.should_trim(t + TRIM_SAMPLE * 3, TRIM_THRESHOLD));
+        assert!(!trim.should_trim(t + TRIM_SAMPLE * 4, TRIM_THRESHOLD));
+        assert!(!trim.should_trim(t + TRIM_SAMPLE * 5, TRIM_THRESHOLD));
+        assert!(trim.should_trim(t + TRIM_SAMPLE * 2 + TRIM_COOLDOWN, TRIM_THRESHOLD));
+        assert!(!trim.should_trim(t + TRIM_SAMPLE * 2 + TRIM_COOLDOWN * 2, TRIM_THRESHOLD - 1));
     }
 }

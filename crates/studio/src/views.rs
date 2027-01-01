@@ -39,7 +39,7 @@ impl Studio {
                     )
                 }
             }
-            Page::Discover => ("Discover", "Browse video wallpapers from external collections".into()),
+            Page::Discover => ("Discover", "Preview, download and add wallpapers".into()),
             Page::Shaders => {
                 let count = config
                     .library
@@ -1270,7 +1270,7 @@ impl Studio {
             if setting_row(
                 ui,
                 "Automatic Update Checks",
-                Some("Check for new releases on launch. Installation is always manual."),
+                Some("Check GitHub releases on launch. Download and installation require your approval."),
                 auto_update,
             ) {
                 self.command(Command::SetAutoUpdate(!auto_update));
@@ -1284,7 +1284,7 @@ impl Studio {
             ui.add_space(6.0);
             let busy = matches!(
                 self.update_state,
-                UpdateState::Checking
+                UpdateState::Checking | UpdateState::Downloading { .. } | UpdateState::Opening
             );
             let (btn_row, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
@@ -1304,7 +1304,7 @@ impl Studio {
             {
                 self.trigger_update_check(true, self.snapshot.config.auto_update);
             }
-            match &self.update_state {
+            match self.update_state.clone() {
                 UpdateState::Idle => {}
                 UpdateState::Checking => {
                     let (r, _) =
@@ -1322,16 +1322,34 @@ impl Studio {
                 UpdateState::UpToDate => {
                     state_text(ui, "You are running the latest Lunareth release.", SUCCESS);
                 }
-                UpdateState::Available { version } => {
-                    state_text(ui, &format!("Lunareth v{version} is available."), WARN);
-                    if ui.button("Review official release").clicked()
+                UpdateState::Available { info } => {
+                    state_text(ui, &format!("Lunareth v{} is available.", info.version), WARN);
+                    ui.label(RichText::new(format!("Installer · {:.1} MiB", info.installer_size as f64 / 1_048_576.0)).color(MUTED));
+                    if ui.button("Download update").clicked() {
+                        self.request_update_download(info);
+                    }
+                    if ui.link("Review official release").clicked()
                         && let Err(error) = open_url("https://github.com/deadnexus106/lunarethwallpaper/releases/latest")
                     {
                         self.notice = Some((error.to_string(), true, Instant::now()));
                     }
                 }
+                UpdateState::Downloading { info, bytes } => {
+                    state_text(ui, &format!("Downloading v{}…", info.version), ACCENT);
+                    ui.add(egui::ProgressBar::new((bytes as f32 / info.installer_size.max(1) as f32).clamp(0.0, 1.0)).show_percentage());
+                }
+                UpdateState::Ready { info, path } => {
+                    state_text(ui, &format!("v{} downloaded · SHA-256 verified", info.version), SUCCESS);
+                    ui.label(RichText::new("Open normal Windows Setup to install. Keep antivirus enabled; do not proceed if security software flags the installer.").color(MUTED).size(11.8));
+                    if ui.button("Open Windows Setup").clicked() {
+                        self.request_update_open(info, path);
+                    }
+                }
+                UpdateState::Opening => {
+                    state_text(ui, "Rechecking installer before opening Windows Setup…", ACCENT);
+                }
                 UpdateState::Failed(message) => {
-                    state_text(ui, message, DANGER);
+                    state_text(ui, &message, DANGER);
                 }
             }
         });
@@ -1358,6 +1376,12 @@ impl Studio {
             ui.label(format!("Daemon working set: {}", fmt(t.ram_mb)));
             ui.label(format!("Daemon private commit: {}", fmt(t.private_mb)));
             ui.label(RichText::new("Private commit helps diagnose sustained memory growth; Windows may cache resident pages.").color(MUTED).size(11.0));
+            let trim = self.snapshot.config.auto_trim_memory;
+            if setting_row(ui, "Automatic RAM relief", Some("Trim Lunareth’s own working set above 100 MiB, at most once every two minutes."), trim) {
+                self.command(Command::SetAutoTrimMemory(!trim));
+            }
+            ui.label(format!("Successful trims this session: {}", self.snapshot.telemetry.memory_trims));
+            ui.label(RichText::new("Optional: trimming resident pages can cause brief playback stutter and does not fix memory leaks.").size(11.0).color(MUTED));
         });
     }
 

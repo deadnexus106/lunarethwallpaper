@@ -112,6 +112,10 @@ impl Preview {
         self.shader_seconds
     }
 
+    pub fn video_failed(&self) -> bool {
+        self.video.is_some() && self.worker.as_ref().is_some_and(|worker| worker.is_finished())
+    }
+
     pub fn finish_frame(&mut self) {
         if !self.hovered && !self.selected.is_empty() {
             self.clear();

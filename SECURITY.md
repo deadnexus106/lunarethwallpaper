@@ -21,9 +21,12 @@ describe how to request review. Do not assume a warning is a false positive.
 Lunareth is a per-user wallpaper application. Setup installs the Studio and
 daemon in LocalAppData, backs up the app's configuration, and provides an
 optional Windows startup entry. Studio and daemon communicate through a local
-named pipe. The update checker reads official GitHub release metadata and
-checksum text; the user chooses whether to visit the release page and install.
-It does not automatically download or launch executable updates.
+named pipe. The update checker reads official GitHub release metadata and checksum text.
+The user explicitly chooses to download the installer and separately chooses
+to open normal Windows Setup. The installer is reverified and marked with
+its internet origin before opening through the Windows shell. No silent
+installation, security exclusions, elevated system memory cleaning or
+Discord-supplied executables are used.
 
 Releases are not currently Authenticode-signed. A source review, matching hash,
 or successful CI run is not a substitute for malware analysis. A trusted

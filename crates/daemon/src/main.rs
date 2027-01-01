@@ -519,6 +519,7 @@ struct Daemon {
     engine: Option<Engine>,
     audio: Option<audio::Audio>,
     sampler: telemetry::Sampler,
+    memory_trim: telemetry::MemoryTrim,
     governor: governor::Governor,
     error: Option<String>,
     status: &'static str,
@@ -544,6 +545,7 @@ impl Daemon {
             engine: None,
             audio: None,
             sampler: telemetry::Sampler::new(),
+            memory_trim: telemetry::MemoryTrim::default(),
             governor: governor::Governor::new(),
             error: None,
             status: "Starting",
@@ -747,6 +749,7 @@ impl Daemon {
 
     fn draw(&mut self) {
         let now = Instant::now();
+        self.memory_trim.tick(self.config.auto_trim_memory, now);
         if self.rotate_if_due(now) {
             return;
         }
@@ -840,6 +843,7 @@ impl Daemon {
 
     fn reply(&mut self, result: Result<Option<String>>) -> Reply {
         let mut telemetry = self.sampler.update().clone();
+        telemetry.memory_trims = self.memory_trim.successful;
         telemetry.status = if !self.config.has_selection(&self.display_list) {
             "No wallpaper selected"
         } else if self.config.paused {
@@ -1074,6 +1078,10 @@ impl Daemon {
                 config.hover_previews = value;
                 None
             }
+            Command::SetAutoTrimMemory(value) => {
+                config.auto_trim_memory = value;
+                None
+            }
             Command::SetAutoUpdate(value) => {
                 config.auto_update = value;
                 None
@@ -1108,6 +1116,7 @@ impl Daemon {
                 config.pause_fullscreen = defaults.pause_fullscreen;
                 config.pause_battery = defaults.pause_battery;
                 config.auto_update = defaults.auto_update;
+                config.auto_trim_memory = defaults.auto_trim_memory;
                 config.rotation_minutes = defaults.rotation_minutes;
                 config.shuffle = defaults.shuffle;
                 rebuild = was_span != (defaults.scaling == Scaling::Span) || previous_profile != defaults.performance;
