@@ -25,7 +25,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use lunareth_shared::{
-    ALL_DISPLAYS, Command, Config, Display, Fps, Kind, RESUME_MESSAGE, Reply, Scaling, Snapshot,
+    ALL_DISPLAYS, Command, Config, Display, Fps, Kind, PerformanceProfile, RESUME_MESSAGE, Reply, Scaling, Snapshot,
     Wallpaper, append_log, config_dir, displays, dpi_awareness, listen, read_message,
     redact_user_paths, send, set_startup,
     shaders::MAX_SHADER_BYTES,
@@ -714,7 +714,7 @@ impl Daemon {
     }
 
     fn schedule_rotation(&mut self) {
-        self.rotation_at = (self.config.rotation_minutes > 0 && self.config.library.len() > 1)
+        self.rotation_at = (self.config.rotation_minutes > 0 && self.config.rotation_count() > 1)
             .then(|| {
                 Instant::now() + Duration::from_secs(u64::from(self.config.rotation_minutes) * 60)
             });
@@ -729,9 +729,11 @@ impl Daemon {
         }
         self.rotation_at = None;
         if self.config.rotation_minutes == 0
-            || self.config.library.len() < 2
+            || self.config.rotation_count() < 2
             || self.config.paused
             || self.status != RESUME_MESSAGE
+            || self.governor.fullscreen
+            || self.governor.battery
         {
             self.schedule_rotation();
             return false;
@@ -763,7 +765,7 @@ impl Daemon {
         // battery policy says so — media engines park, GPU work drops to zero.
         let hold = self
             .governor
-            .should_hold(self.config.pause_fullscreen, self.config.pause_battery);
+            .should_hold(self.config.pause_fullscreen, self.config.pause_battery || self.config.performance == PerformanceProfile::Eco);
         if hold {
             engine.hold_until(now + Duration::from_millis(500));
             for layer in &mut engine.layers {
@@ -905,7 +907,10 @@ impl Daemon {
                     config.assignments.insert(display, id);
                 }
                 config.paused = false;
-                rebuild = true;
+                rebuild = config.current != self.config.current
+                    || config.assignments != self.config.assignments
+                    || config.scaling != self.config.scaling
+                    || self.engine.is_none();
                 reset_rotation = true;
                 Some("Wallpaper applied".into())
             }
@@ -985,7 +990,10 @@ impl Daemon {
                 }
                 config.current = current_next;
                 config.paused = false;
-                rebuild = true;
+                rebuild = config.current != self.config.current
+                    || config.assignments != self.config.assignments
+                    || config.scaling != self.config.scaling
+                    || self.engine.is_none();
                 reset_rotation = true;
                 Some("Wallpaper applied".into())
             }
@@ -998,7 +1006,21 @@ impl Daemon {
                 None
             }
             Command::SetFps(value) => {
+                rebuild = config.performance != PerformanceProfile::Custom;
+                config.performance = PerformanceProfile::Custom;
                 config.fps = value;
+                None
+            }
+            Command::SetPerformance(value) => {
+                rebuild = config.performance != value;
+                config.performance = value;
+                None
+            }
+            Command::SetPlaylist(ids) => {
+                let mut seen = HashSet::new();
+                let playlist = ids.into_iter().filter(|id| config.library.iter().any(|item| item.id == *id) && seen.insert(id.clone())).collect();
+                config.playlist = playlist;
+                reset_rotation = true;
                 None
             }
             Command::SetScaling(value) => {
@@ -1072,7 +1094,10 @@ impl Daemon {
                 config.paused = defaults.paused;
                 config.muted = defaults.muted;
                 config.volume = defaults.volume;
+                let previous_profile = config.performance;
                 config.fps = defaults.fps;
+                config.performance = defaults.performance;
+                config.playlist.clear();
                 config.scaling = defaults.scaling;
                 config.audio_reactive = defaults.audio_reactive;
                 config.audio_gain = defaults.audio_gain;
@@ -1085,7 +1110,7 @@ impl Daemon {
                 config.auto_update = defaults.auto_update;
                 config.rotation_minutes = defaults.rotation_minutes;
                 config.shuffle = defaults.shuffle;
-                rebuild = was_span != (defaults.scaling == Scaling::Span);
+                rebuild = was_span != (defaults.scaling == Scaling::Span) || previous_profile != defaults.performance;
                 reset_rotation = true;
                 Some("Preferences reset to defaults".into())
             }
@@ -1117,6 +1142,8 @@ impl Daemon {
                 None
             }
         };
+        config.playlist.retain(|id| config.library.iter().any(|item| item.id == *id));
+        reset_rotation |= config.playlist != self.config.playlist;
         let mut replacement_jobs = Vec::new();
         let replacement = if rebuild && !config.paused && config.has_selection(&self.display_list) {
             let mut engine = Engine::new(&config, &self.display_list, self.hwnd)?;
@@ -1380,7 +1407,11 @@ impl Engine {
                 displays.len()
             ),
         );
-        let lite = video::dedicated_vram_mb().is_some_and(|mb| mb < 2048);
+        let lite = match config.performance {
+            PerformanceProfile::Eco => true,
+            PerformanceProfile::Quality => false,
+            _ => video::dedicated_vram_mb().is_some_and(|mb| mb < 2048),
+        };
         let mut layers = Vec::new();
         let mut proxy_jobs = Vec::new();
         let mut shared_gpu: Option<Arc<shader::Gpu>> = None;
@@ -1601,7 +1632,7 @@ impl Engine {
     }
 
     fn layer_period(&self, layer: &Layer, config: &Config, scale: f32) -> Duration {
-        let fps = match config.fps {
+        let fps = match if config.performance == PerformanceProfile::Custom { config.fps } else { Fps::Auto } {
             Fps::Thirty => 30.0,
             Fps::Sixty => 60.0,
             Fps::Auto => match layer.kind {
@@ -1609,7 +1640,7 @@ impl Engine {
                 LayerKind::Video(_, fps) => f64::from(fps.unwrap_or(30.0).clamp(1.0, 60.0)),
             },
         }
-        .min(if self.lite { 30.0 } else { f64::INFINITY })
+        .min(config.performance.fps_cap(self.lite))
             * f64::from(scale.max(1.0 / 6.0));
         Duration::from_secs_f64(fps.clamp(1.0, 60.0).recip())
     }
@@ -1629,7 +1660,7 @@ impl Engine {
             if now < layer.next_frame {
                 continue;
             }
-            let fps = match config.fps {
+            let fps = match if config.performance == PerformanceProfile::Custom { config.fps } else { Fps::Auto } {
                 Fps::Thirty => 30.0,
                 Fps::Sixty => 60.0,
                 Fps::Auto => match layer.kind {
@@ -1637,7 +1668,7 @@ impl Engine {
                     LayerKind::Video(_, fps) => f64::from(fps.unwrap_or(30.0).clamp(1.0, 60.0)),
                 },
             }
-            .min(if lite { 30.0 } else { f64::INFINITY })
+            .min(config.performance.fps_cap(lite))
                 * f64::from(scale.max(1.0 / 6.0));
             let period = Duration::from_secs_f64(fps.clamp(1.0, 60.0).recip());
             let next = layer.next_frame + period;

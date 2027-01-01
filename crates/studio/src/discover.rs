@@ -12,6 +12,8 @@ const SOURCES: [(&str, &str); 4] = [
     ("WallpaperWaifu", "https://wallpaperwaifu.com/"),
 ];
 
+const CATEGORIES: [&str; 8] = ["All categories", "Nature", "Landscape", "Minimal", "Space", "City", "Fantasy", "Pixel art"];
+
 struct Listing {
     title: &'static str,
     source: usize,
@@ -63,6 +65,13 @@ impl Studio {
                 });
         });
         body.horizontal_wrapped(|ui| {
+            for (index, category) in CATEGORIES.iter().enumerate() {
+                if ui.selectable_label(self.discover_category == index, *category).clicked() {
+                    self.discover_category = index;
+                }
+            }
+        });
+        body.horizontal_wrapped(|ui| {
             if ui.add_enabled(!self.importing && self.connected, egui::Button::new("Import downloaded video")).clicked() {
                 self.pick(false);
             }
@@ -77,6 +86,7 @@ impl Studio {
         let query = self.discover_search.trim().to_lowercase();
         let matches: Vec<_> = LISTINGS.iter().filter(|entry| {
             (self.discover_source == 0 || self.discover_source == entry.source)
+                && (self.discover_category == 0 || entry.category.contains(CATEGORIES[self.discover_category]))
                 && format!("{} {} {} {}", entry.title, entry.category, entry.resolution, SOURCES[entry.source].0)
                     .to_lowercase().contains(&query)
         }).collect();
@@ -86,6 +96,7 @@ impl Studio {
                 ui.label("No matching wallpapers.");
                 if ui.button("Clear filters").clicked() {
                     self.discover_source = 0;
+                    self.discover_category = 0;
                     self.discover_search.clear();
                 }
             }
@@ -103,7 +114,7 @@ impl Studio {
                                 ui.label(RichText::new(format!("{}  ·  {}  ·  {}", SOURCES[entry.source].0, entry.category, entry.resolution)).size(12.0).color(style::MUTED));
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.button("Open source ↗").clicked() && let Err(error) = open_url(entry.url) {
+                                if ui.button("Preview & download ↗").clicked() && let Err(error) = open_url(entry.url) {
                                     self.external_error(error.to_string());
                                 }
                             });

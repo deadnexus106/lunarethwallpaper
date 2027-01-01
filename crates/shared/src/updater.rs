@@ -23,7 +23,7 @@ use windows::{
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const GITHUB_API_HOST: &str = "api.github.com";
-const GITHUB_LATEST_PATH: &str = "/repos/aamir-dev7/Lunareth/releases/latest";
+const GITHUB_LATEST_PATH: &str = "/repos/deadnexus106/lunarethwallpaper/releases/latest";
 const INSTALLER_ASSET_NAME: &str = "Lunareth-Setup.exe";
 const CHECKSUM_ASSET_NAME: &str = "SHA256SUMS.txt";
 const MIN_INSTALLER_BYTES: u64 = 1_000_000;
@@ -279,8 +279,8 @@ pub fn check_latest() -> Result<Option<UpdateInfo>> {
     if installer.size < MIN_INSTALLER_BYTES || installer.size > MAX_INSTALLER_BYTES {
         bail!("Installer size out of expected bounds: {}", installer.size);
     }
-    if !is_trusted_github_url(&installer.browser_download_url)
-        || !is_trusted_github_url(&checksum_asset.browser_download_url)
+    if !installer.browser_download_url.starts_with("https://github.com/deadnexus106/lunarethwallpaper/releases/download/")
+        || !checksum_asset.browser_download_url.starts_with("https://github.com/deadnexus106/lunarethwallpaper/releases/download/")
     {
         bail!("Release asset URL is outside trusted GitHub hosts");
     }
@@ -712,7 +712,7 @@ mod tests {
     #[test]
     fn trusted_github_url_checks_https_and_host() {
         assert!(is_trusted_github_url(
-            "https://api.github.com/repos/aamir-dev7/Lunareth/releases/latest"
+            "https://api.github.com/repos/deadnexus106/lunarethwallpaper/releases/latest"
         ));
         assert!(is_trusted_github_url(
             "https://github.com/aamir-dev7/Lunareth/releases/download/v0.1.2/Lunareth-Setup.exe"

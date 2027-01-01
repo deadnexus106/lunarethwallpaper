@@ -6,16 +6,16 @@ use eframe::egui::{
     Ui, UiBuilder, Vec2, ViewportCommand, pos2, vec2,
 };
 
-pub const TEXT: Color32 = Color32::from_rgb(238, 240, 244);
+pub const TEXT: Color32 = Color32::from_rgb(221, 235, 245);
 pub const SOFT: Color32 = Color32::from_rgb(195, 200, 209);
 pub const MUTED: Color32 = Color32::from_rgb(156, 164, 176);
 pub const FAINT: Color32 = Color32::from_rgb(132, 140, 153);
-pub const EDGE: Color32 = Color32::from_rgb(52, 56, 65);
-pub const ACCENT: Color32 = Color32::from_rgb(133, 178, 246);
-pub const ON_ACCENT: Color32 = Color32::from_rgb(16, 25, 42);
-pub const SUCCESS: Color32 = Color32::from_rgb(88, 232, 184);
-pub const WARN: Color32 = Color32::from_rgb(255, 198, 110);
-pub const DANGER: Color32 = Color32::from_rgb(255, 122, 142);
+pub const EDGE: Color32 = Color32::from_rgb(58, 59, 60);
+pub const ACCENT: Color32 = Color32::from_rgb(186, 255, 229);
+pub const ON_ACCENT: Color32 = Color32::from_rgb(18, 38, 32);
+pub const SUCCESS: Color32 = Color32::from_rgb(186, 255, 229);
+pub const WARN: Color32 = Color32::from_rgb(255, 218, 161);
+pub const DANGER: Color32 = Color32::from_rgb(255, 167, 167);
 
 const SEMIBOLD: &str = "Lunareth SemiBold";
 
@@ -68,7 +68,7 @@ pub fn style(ctx: &egui::Context) {
     value.visuals.extreme_bg_color = Color32::from_rgb(20, 22, 27);
     value.visuals.faint_bg_color = Color32::from_rgb(30, 33, 39);
     value.visuals.hyperlink_color = ACCENT;
-    value.visuals.selection.bg_fill = Color32::from_rgb(42, 92, 156);
+    value.visuals.selection.bg_fill = Color32::from_rgb(44, 76, 65);
     value.visuals.selection.stroke = Stroke::new(1.0, ACCENT);
     value.visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(34, 37, 44);
     value.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, EDGE);
@@ -77,17 +77,17 @@ pub fn style(ctx: &egui::Context) {
     value.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(40, 43, 50);
     value.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, EDGE);
     value.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
-    value.visuals.widgets.hovered.bg_fill = Color32::from_rgb(48, 53, 61);
-    value.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(48, 53, 61);
-    value.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(93, 110, 135));
+    value.visuals.widgets.hovered.bg_fill = Color32::from_rgb(54, 55, 56);
+    value.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(54, 55, 56);
+    value.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(92, 116, 108));
     value.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
-    value.visuals.widgets.active.bg_fill = Color32::from_rgb(52, 61, 76);
-    value.visuals.widgets.active.weak_bg_fill = Color32::from_rgb(52, 61, 76);
+    value.visuals.widgets.active.bg_fill = Color32::from_rgb(43, 56, 51);
+    value.visuals.widgets.active.weak_bg_fill = Color32::from_rgb(43, 56, 51);
     value.visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
     value.visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
-    value.visuals.widgets.open.bg_fill = Color32::from_rgb(45, 49, 57);
-    value.visuals.widgets.open.weak_bg_fill = Color32::from_rgb(45, 49, 57);
-    value.visuals.widgets.open.bg_stroke = Stroke::new(1.0, Color32::from_rgb(93, 110, 135));
+    value.visuals.widgets.open.bg_fill = Color32::from_rgb(50, 51, 52);
+    value.visuals.widgets.open.weak_bg_fill = Color32::from_rgb(50, 51, 52);
+    value.visuals.widgets.open.bg_stroke = Stroke::new(1.0, Color32::from_rgb(92, 116, 108));
     value.visuals.widgets.open.fg_stroke = Stroke::new(1.0, TEXT);
     value.visuals.slider_trailing_fill = true;
     value.spacing.item_spacing = vec2(10.0, 10.0);
@@ -199,7 +199,7 @@ pub fn glass(p: &Painter, r: Rect, radius: u8) {
 }
 
 pub fn accent_fill(p: &Painter, r: Rect, radius: u8, quiet: bool) {
-    let fill = if quiet { Color32::from_rgb(46, 56, 72) } else { ACCENT };
+    let fill = if quiet { Color32::from_rgb(42, 62, 55) } else { ACCENT };
     p.rect_filled(r, radius.min(7), fill);
 }
 
@@ -396,7 +396,7 @@ pub fn navigation(
         p.rect_filled(
             rect(r.left(), r.top() + 10.0, 3.0, r.height() - 20.0),
             2,
-            Color32::from_rgb(133, 178, 246),
+            Color32::from_rgb(186, 255, 229),
         );
     } else if hover > 0.0 {
         p.rect_filled(r, 6, Color32::from_white_alpha((hover * 12.0) as u8));
@@ -406,7 +406,7 @@ pub fn navigation(
         rect(r.left() + 16.0, r.center().y - 9.0, 18.0, 18.0),
         symbol,
         if active {
-            Some(Color32::from_rgb(222, 234, 251))
+            Some(Color32::from_rgb(221, 235, 245))
         } else {
             None
         },
@@ -493,7 +493,7 @@ pub fn active(p: &Painter, at: Pos2) {
         r,
         11,
         Color32::from_rgba_unmultiplied(6, 32, 27, 226),
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(88, 232, 184, 150)),
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(186, 255, 229, 150)),
         StrokeKind::Inside,
     );
     p.circle_filled(pos2(r.left() + 12.0, r.center().y), 3.2, SUCCESS);
@@ -514,8 +514,8 @@ pub fn toggle(ui: &mut Ui, r: Rect, key: &str, selected: bool) -> Response {
     let animation = ui
         .ctx()
         .animate_bool_with_time(id.with("position"), selected, 0.16);
-    let off = Color32::from_rgb(30, 43, 68);
-    let on = Color32::from_rgb(92, 172, 252);
+    let off = Color32::from_rgb(45, 48, 52);
+    let on = Color32::from_rgb(93, 168, 142);
     let fill = egui::lerp(egui::Rgba::from(off)..=egui::Rgba::from(on), animation);
     let radius = (r.height() * 0.5) as u8;
     ui.painter().rect(
@@ -580,7 +580,7 @@ pub fn slider(
         0.0
     };
     let p = ui.painter();
-    p.rect_filled(track, 3, Color32::from_rgb(27, 40, 64));
+    p.rect_filled(track, 3, Color32::from_rgb(38, 43, 43));
     if t > 0.0 {
         let fill = Rect::from_min_max(
             track.min,
@@ -594,7 +594,7 @@ pub fn slider(
         p.circle_filled(
             pos2(knob_x, r.center().y),
             11.0,
-            Color32::from_rgba_unmultiplied(133, 178, 246, 42),
+            Color32::from_rgba_unmultiplied(186, 255, 229, 42),
         );
     }
     let knob = if response.dragged() { 6.4 } else { 5.4 };
@@ -611,7 +611,7 @@ pub fn slider(
 
 pub fn progress(p: &Painter, r: Rect, fraction: f32) {
     let radius = (r.height() * 0.5) as u8;
-    p.rect_filled(r, radius, Color32::from_rgb(24, 36, 60));
+    p.rect_filled(r, radius, Color32::from_rgb(38, 43, 43));
     let t = if fraction.is_finite() {
         fraction.clamp(0.0, 1.0)
     } else {

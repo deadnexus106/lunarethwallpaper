@@ -8,7 +8,7 @@ use eframe::egui::{
     self, Align2, Color32, ComboBox, CornerRadius, FontId, Key, Rect, RichText, ScrollArea, Sense,
     Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
-use lunareth_shared::{Command, Fps, Scaling, Wallpaper, config_dir, system_executable};
+use lunareth_shared::{Command, Fps, PerformanceProfile, Scaling, Wallpaper, config_dir, system_executable};
 
 use crate::{
     Dialog, Filter, Page, SortOrder, Studio, UpdateState, open_discord, open_url,
@@ -382,7 +382,7 @@ impl Studio {
         ui.painter().circle_filled(
             icon_center,
             32.0,
-            Color32::from_rgba_unmultiplied(133, 178, 246, 22),
+            Color32::from_rgba_unmultiplied(186, 255, 229, 22),
         );
         icon(
             ui,
@@ -461,7 +461,8 @@ impl Studio {
         target.widget_info(|| {
             egui::WidgetInfo::selected(egui::Role::Button, true, selected, &item.title)
         });
-        let live = self.snapshot.config.hover_previews
+        let live = self.snapshot.config.performance != PerformanceProfile::Eco
+            && self.snapshot.config.hover_previews
             && !popup_open
             && self.dialog.is_none()
             && ui.rect_contains_pointer(r)
@@ -610,7 +611,7 @@ impl Studio {
         } else {
             color_lerp(
                 EDGE,
-                Color32::from_rgba_unmultiplied(133, 178, 246, 190),
+                Color32::from_rgba_unmultiplied(186, 255, 229, 190),
                 hover_t,
             )
         };
@@ -625,7 +626,7 @@ impl Studio {
             p.rect_stroke(
                 r.expand(1.5),
                 15,
-                Stroke::new(1.0, Color32::from_rgba_unmultiplied(133, 178, 246, 58)),
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(186, 255, 229, 58)),
                 StrokeKind::Inside,
             );
         }
@@ -805,7 +806,7 @@ impl Studio {
                     ui.painter().circle_filled(
                         logo_r.center(),
                         44.0,
-                        Color32::from_rgba_unmultiplied(133, 178, 246, 20),
+                        Color32::from_rgba_unmultiplied(186, 255, 229, 20),
                     );
                     ui.put(
                         logo_r,
@@ -938,7 +939,7 @@ impl Studio {
                 index,
                 Fps::ALL.len(),
                 fps.label(),
-                config.fps == fps,
+                config.performance == PerformanceProfile::Custom && config.fps == fps,
             ) {
                 self.command(Command::SetFps(fps));
             }
@@ -1156,6 +1157,7 @@ impl Studio {
         if ui.available_width() >= 760.0 {
             ui.columns(2, |cols| {
                 self.settings_windows(&mut cols[0]);
+                self.settings_performance(&mut cols[1]);
                 self.settings_pausing(&mut cols[1]);
                 self.settings_updates(&mut cols[0]);
                 self.settings_rotation(&mut cols[1]);
@@ -1167,6 +1169,7 @@ impl Studio {
         } else {
             self.settings_windows(ui);
             self.settings_updates(ui);
+            self.settings_performance(ui);
             self.settings_pausing(ui);
             self.settings_rotation(ui);
             self.settings_shader(ui);
@@ -1200,7 +1203,7 @@ impl Studio {
             if setting_row(
                 ui,
                 "Animated Library Previews",
-                Some("Off uses static images to reduce GPU and CPU work in Studio."),
+                Some("Off uses static images. Eco mode always uses static previews."),
                 hover_previews,
             ) {
                 self.command(Command::SetHoverPreviews(!hover_previews));
@@ -1378,6 +1381,30 @@ impl Studio {
         });
     }
 
+    fn settings_performance(&mut self, ui: &mut Ui) {
+        group(ui, "Performance", Some("bolt"), None, |ui| {
+            let selected = self.snapshot.config.performance;
+            ui.horizontal_wrapped(|ui| {
+                for profile in PerformanceProfile::ALL {
+                    if ui.selectable_label(selected == profile, profile.label()).clicked() {
+                        self.command(Command::SetPerformance(profile));
+                    }
+                }
+            });
+            ui.label(RichText::new(match selected {
+                PerformanceProfile::Custom => "Original adaptive playback and manual frame-rate settings.",
+                PerformanceProfile::Eco => "Up to 15 FPS, smaller video targets, no hover previews, Battery Saver pausing.",
+                PerformanceProfile::Balanced => "Up to 30 FPS with adaptive GPU limits.",
+                PerformanceProfile::Quality => "Up to 60 FPS without the weak-GPU target cap.",
+            }).color(MUTED).size(11.8));
+            let t = &self.snapshot.telemetry;
+            let fmt = |v: Option<f64>| v.map_or("Unavailable".into(), |v| format!("{v:.1} MiB"));
+            ui.label(format!("Daemon working set: {}", fmt(t.ram_mb)));
+            ui.label(format!("Daemon private commit: {}", fmt(t.private_mb)));
+            ui.label(RichText::new("Private commit helps diagnose sustained memory growth; Windows may cache resident pages.").color(MUTED).size(11.0));
+        });
+    }
+
     fn settings_pausing(&mut self, ui: &mut Ui) {
         group(ui, "Automatic Pausing", Some("pause"), None, |ui| {
             let fullscreen = self.snapshot.config.pause_fullscreen;
@@ -1393,7 +1420,7 @@ impl Studio {
             if setting_row(
                 ui,
                 "Battery Saver",
-                Some("Hold playback while Windows Battery Saver is on."),
+                Some("Hold during Windows Battery Saver. Eco mode always pauses."),
                 battery,
             ) {
                 self.command(Command::SetBatteryPause(!battery));
@@ -1462,6 +1489,25 @@ impl Studio {
                         .color(MUTED),
                 );
             }
+            ui.separator();
+            ui.label("Rotation playlist");
+            ui.label(RichText::new("Choose wallpapers for rotation, or clear the selection to use the entire library.").color(MUTED).size(11.4));
+            let library = &self.snapshot.config.library;
+            let mut playlist = self.snapshot.config.playlist.clone();
+            let original = playlist.clone();
+            if ui.button("Use entire library").clicked() {
+                playlist.clear();
+            }
+            ScrollArea::vertical().id_salt("rotation-playlist").max_height(160.0).show(ui, |ui| {
+                for item in library {
+                    let mut included = playlist.contains(&item.id);
+                    if ui.checkbox(&mut included, item.title.as_str()).changed() {
+                        if included { playlist.push(item.id.clone()); }
+                        else { playlist.retain(|id| id != &item.id); }
+                    }
+                }
+            });
+            if playlist != original { self.command(Command::SetPlaylist(playlist)); }
             ui.add_space(4.0);
             ui.label(
                 RichText::new("Rotation pauses while playback is paused.")
@@ -1586,7 +1632,7 @@ impl Studio {
                 Tone::Neutral,
             )
             .clicked()
-                && let Err(error) = open_url("https://github.com/aamir-dev7/Lunareth")
+                && let Err(error) = open_url("https://github.com/deadnexus106/lunarethwallpaper")
             {
                 self.external_error(error.to_string());
             }
@@ -1696,7 +1742,7 @@ impl Studio {
                     .fill(Color32::from_rgb(31, 34, 40))
                     .stroke(Stroke::new(
                         1.0,
-                        Color32::from_rgba_unmultiplied(133, 178, 246, 76),
+                        Color32::from_rgba_unmultiplied(186, 255, 229, 76),
                     ))
                     .corner_radius(18)
                     .inner_margin(22)
@@ -1876,11 +1922,11 @@ impl Studio {
         top.painter().rect(
             r,
             13,
-            Color32::from_rgb(16, 26, 46),
+            Color32::from_rgb(29, 30, 31),
             Stroke::new(
                 1.0,
                 if error {
-                    Color32::from_rgba_unmultiplied(255, 122, 142, 128)
+                    Color32::from_rgba_unmultiplied(255, 167, 167, 128)
                 } else {
                     EDGE
                 },
@@ -2079,7 +2125,7 @@ fn segment(ui: &mut Ui, r: Rect, index: usize, count: usize, label: &str, select
         p.rect(
             seg,
             7,
-            Color32::from_rgb(18, 28, 48),
+            Color32::from_rgb(31, 32, 33),
             Stroke::new(1.0, EDGE),
             StrokeKind::Inside,
         );
@@ -2129,9 +2175,9 @@ fn group(
     content: impl FnOnce(&mut Ui),
 ) {
     egui::Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(16, 25, 45, 235))
+        .fill(Color32::from_rgb(29, 30, 31))
         .stroke(Stroke::new(1.0, EDGE))
-        .corner_radius(14)
+        .corner_radius(8)
         .inner_margin(16)
         .show(ui, |ui| {
             ui.set_min_width((ui.available_width() - 10.0).max(180.0));
@@ -2166,8 +2212,8 @@ fn group(
                 ui.painter().rect(
                     br,
                     10,
-                    Color32::from_rgba_unmultiplied(133, 178, 246, 24),
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(133, 178, 246, 70)),
+                    Color32::from_rgba_unmultiplied(186, 255, 229, 24),
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(186, 255, 229, 70)),
                     StrokeKind::Inside,
                 );
                 style::text_sb(
@@ -2320,7 +2366,7 @@ fn shortcut_row(ui: &mut Ui, label: &str, keys: &str) {
     p.rect(
         kr,
         6,
-        Color32::from_rgb(18, 29, 50),
+        Color32::from_rgb(32, 33, 34),
         Stroke::new(1.0, EDGE),
         StrokeKind::Inside,
     );
