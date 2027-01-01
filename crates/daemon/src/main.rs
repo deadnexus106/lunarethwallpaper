@@ -526,6 +526,8 @@ struct Daemon {
     retry: Option<Instant>,
     retry_failures: u32,
     rotation_at: Option<Instant>,
+    last_daily_check: Option<Instant>,
+    last_daily_slot: Option<(u32, u16, String)>,
     last_watchdog: Instant,
     shell_request: Option<Instant>,
     legacy_shell_request: bool,
@@ -552,6 +554,8 @@ impl Daemon {
             retry: None,
             retry_failures: 0,
             rotation_at: None,
+            last_daily_check: None,
+            last_daily_slot: None,
             last_watchdog: Instant::now(),
             shell_request: None,
             legacy_shell_request: false,
@@ -719,7 +723,7 @@ impl Daemon {
     }
 
     fn schedule_rotation(&mut self) {
-        self.rotation_at = (self.config.rotation_minutes > 0 && self.config.rotation_count() > 1)
+        self.rotation_at = (self.config.daily_schedule.is_empty() && self.config.rotation_minutes > 0 && self.config.rotation_count() > 1)
             .then(|| {
                 Instant::now() + Duration::from_secs(u64::from(self.config.rotation_minutes) * 60)
             });
@@ -739,6 +743,8 @@ impl Daemon {
             || self.status != RESUME_MESSAGE
             || self.governor.fullscreen
             || self.governor.battery
+            || self.governor.app_rule
+            || !self.config.daily_schedule.is_empty()
         {
             self.schedule_rotation();
             return false;
@@ -750,10 +756,51 @@ impl Daemon {
         true
     }
 
+    fn apply_daily_schedule(&mut self, now: Instant) -> bool {
+        if self.config.daily_schedule.is_empty() || self.config.paused
+            || self.last_daily_check.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(20)) {
+            return false;
+        }
+        self.last_daily_check = Some(now);
+        if self.governor.should_hold(self.config.pause_fullscreen,
+            self.config.pause_battery || self.config.performance == PerformanceProfile::Eco, &self.config.pause_apps) {
+            return false;
+        }
+        // SAFETY: GetLocalTime returns a POD Windows local-clock value.
+        let time = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let minute = time.wHour * 60 + time.wMinute;
+        let Some((at, id)) = self.config.scheduled_wallpaper(minute) else { return false; };
+        // Key by the date on which the active interval began, including midnight wrap.
+        let (mut year, mut month, mut day) = (u32::from(time.wYear), u32::from(time.wMonth), u32::from(time.wDay));
+        if minute < at {
+            if day > 1 { day -= 1; }
+            else {
+                if month > 1 { month -= 1; } else { year -= 1; month = 12; }
+                day = match month {
+                    4 | 6 | 9 | 11 => 30,
+                    2 if year % 400 == 0 || (year % 4 == 0 && year % 100 != 0) => 29,
+                    2 => 28,
+                    _ => 31,
+                };
+            }
+        }
+        let slot = (year * 10000 + month * 100 + day, at, id.to_owned());
+        if self.last_daily_slot.as_ref() == Some(&slot) { return false; }
+        let already_active = self.config.current == slot.2 && self.config.assignments.is_empty();
+        if already_active {
+            self.last_daily_slot = Some(slot);
+            return false;
+        }
+        match self.run_command(Command::Apply { id: slot.2.clone(), display: ALL_DISPLAYS.into() }) {
+            Ok(_) => { self.last_daily_slot = Some(slot); true }
+            Err(error) => { log_error(&format!("Daily schedule could not apply wallpaper: {error:#}")); self.last_daily_slot = Some(slot); false }
+        }
+    }
+
     fn draw(&mut self) {
         let now = Instant::now();
         self.memory_trim.tick(self.config.auto_trim_memory, now);
-        if self.rotate_if_due(now) {
+        if self.apply_daily_schedule(now) || self.rotate_if_due(now) {
             return;
         }
         if self.retry.is_some_and(|at| now >= at) {
@@ -813,6 +860,10 @@ impl Daemon {
 
     fn wait(&self) -> u32 {
         let mut at = self.engine.as_ref().map(Engine::next_frame).or(self.retry);
+        if !self.config.daily_schedule.is_empty() && !self.config.paused {
+            let daily = self.last_daily_check.map_or_else(Instant::now, |check| check + Duration::from_secs(20));
+            at = Some(at.map_or(daily, |current| current.min(daily)));
+        }
         if let Some(rotation) = self.rotation_at {
             at = Some(at.map_or(rotation, |current| current.min(rotation)));
         }
@@ -955,6 +1006,7 @@ impl Daemon {
                     .context("Wallpaper no longer exists")?;
                 let removed = config.library.remove(index);
                 config.video_preferences.remove(&id);
+                config.daily_schedule.retain(|_, scheduled| scheduled != &id);
                 config.saved_playlists.retain(|_, ids| { ids.retain(|saved| saved != &id); !ids.is_empty() });
                 deleted_thumbnail = removed.thumbnail;
                 rebuild =
@@ -1035,6 +1087,17 @@ impl Daemon {
                 config.playlist = playlist;
                 reset_rotation = true;
                 None
+            }
+            Command::SetSchedule(schedule) => {
+                config.daily_schedule = config.clean_schedule(schedule);
+                reset_rotation = true;
+                None
+            }
+            Command::RestoreBackup(path) => {
+                config = Config::read_backup(&path)?;
+                rebuild = true;
+                reset_rotation = true;
+                Some("Backup restored; previous configuration retained in config.json.bak".into())
             }
             Command::SavePlaylist(name) => {
                 let name = name.trim().to_owned();
@@ -1144,6 +1207,7 @@ impl Daemon {
                 config.fps = defaults.fps;
                 config.performance = defaults.performance;
                 config.playlist.clear();
+                config.daily_schedule.clear();
                 config.scaling = defaults.scaling;
                 config.audio_reactive = defaults.audio_reactive;
                 config.audio_gain = defaults.audio_gain;
@@ -1208,6 +1272,11 @@ impl Daemon {
             return Err(error);
         }
         self.hotkey_registered |= hotkey_added;
+        if self.config.daily_schedule != config.daily_schedule {
+            self.last_daily_check = None;
+            self.last_daily_slot = None;
+            reset_rotation = true;
+        }
         self.config = config;
         if rebuild {
             self.engine = replacement;

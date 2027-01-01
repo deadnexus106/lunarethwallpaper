@@ -239,6 +239,8 @@ pub struct Config {
     /// Empty means rotate through the entire library.
     pub playlist: Vec<String>,
     pub saved_playlists: BTreeMap<String, Vec<String>>,
+    /// Local time minutes since midnight mapped to a wallpaper ID.
+    pub daily_schedule: BTreeMap<u16, String>,
     pub video_preferences: BTreeMap<String, VideoPreferences>,
     pub scaling: Scaling,
     pub audio_reactive: bool,
@@ -314,6 +316,7 @@ impl Default for Config {
             performance: PerformanceProfile::Custom,
             playlist: Vec::new(),
             saved_playlists: BTreeMap::new(),
+            daily_schedule: BTreeMap::new(),
             video_preferences: BTreeMap::new(),
             scaling: Scaling::Fill,
             audio_reactive: false,
@@ -335,6 +338,18 @@ impl Default for Config {
 }
 
 impl Config {
+    pub fn scheduled_wallpaper(&self, minute: u16) -> Option<(u16, &str)> {
+        if minute >= 1440 { return None; }
+        self.daily_schedule.range(..=minute).next_back()
+            .or_else(|| self.daily_schedule.last_key_value()).map(|(at, id)| (*at, id.as_str()))
+    }
+
+    pub fn clean_schedule(&self, mut schedule: BTreeMap<u16, String>) -> BTreeMap<u16, String> {
+        schedule.retain(|at, id| *at < 1440 && self.wallpaper(id).is_some());
+        while schedule.len() > 24 { schedule.pop_last(); }
+        schedule
+    }
+
     pub fn video_preferences(&self, id: &str) -> VideoPreferences {
         self.video_preferences.get(id).copied().unwrap_or_default().cleaned()
     }
@@ -526,6 +541,8 @@ impl Config {
         let mut seen = std::collections::HashSet::new();
         self.playlist.retain(|id| self.library.iter().any(|item| item.id == *id) && seen.insert(id.clone()));
         changed |= before_playlist != self.playlist.len();
+        let clean_schedule = self.clean_schedule(self.daily_schedule.clone());
+        if clean_schedule != self.daily_schedule { self.daily_schedule = clean_schedule; changed = true; }
         let old_video = self.video_preferences.clone();
         self.video_preferences.retain(|id, p| {
             *p = p.cleaned();
@@ -579,6 +596,37 @@ impl Config {
         old_len != self.library.len()
             || old_current != self.current
             || old_assignments != self.assignments.len()
+    }
+
+    /// User-initiated export; never overwrite arbitrary existing files.
+    pub fn export_backup(&self, path: &Path) -> Result<()> {
+        anyhow::ensure!(path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")), "Choose a .json backup filename");
+        let directory = path.parent().context("Choose a backup folder")?;
+        let mut file = tempfile::NamedTempFile::new_in(directory)?;
+        serde_json::to_writer_pretty(&mut file, self)?;
+        anyhow::ensure!(file.as_file().metadata()?.len() <= MAX_CONFIG_BYTES, "Settings are too large");
+        file.as_file().sync_all()?;
+        file.persist_noclobber(path).context("Backup file already exists; choose a new name")?;
+        Ok(())
+    }
+
+    /// Parse a backup without writing to it, rejecting missing media rather than silently losing entries.
+    pub fn read_backup(path: &Path) -> Result<Self> {
+        let safe = validate_local_file(path, Some(MAX_CONFIG_BYTES))?;
+        let file = File::open(&safe)?;
+        let value: serde_json::Value = serde_json::from_reader(file.take(MAX_CONFIG_BYTES + 1))?;
+        anyhow::ensure!(value.get("library").is_some_and(serde_json::Value::is_array), "Not a Lunareth configuration backup");
+        let version = value.get("schema_version").and_then(serde_json::Value::as_u64).context("Missing backup schema")?;
+        anyhow::ensure!(version <= u64::from(CONFIG_SCHEMA_VERSION), "Backup is from a newer version");
+        let mut config: Self = serde_json::from_value(value)?;
+        let before = config.library.len();
+        config.sanitize();
+        anyhow::ensure!(config.library.len() == before, "Backup contains invalid or unsupported wallpapers");
+        for item in &config.library {
+            if let Some(path) = &item.path { validate_local_file(path, None).context("An original wallpaper file in this backup is missing")?; }
+        }
+        config.schema_version = CONFIG_SCHEMA_VERSION;
+        Ok(config)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -1245,6 +1293,8 @@ pub enum Command {
     SetFps(Fps),
     SetPerformance(PerformanceProfile),
     SetPlaylist(Vec<String>),
+    SetSchedule(BTreeMap<u16, String>),
+    RestoreBackup(PathBuf),
     SavePlaylist(String),
     LoadPlaylist(String),
     DeletePlaylist(String),
@@ -1603,5 +1653,20 @@ mod editor_tests {
         assert_eq!(p.effective_scaling(Scaling::Span), Scaling::Span);
         assert!(valid_playlist_name("Evening"));
         assert!(!valid_playlist_name("  "));
+    }
+}
+
+#[cfg(test)]
+mod schedule_tests {
+    use super::*;
+    #[test]
+    fn schedule_wraps_midnight_and_uses_latest_slot() {
+        let mut cfg = Config::default();
+        cfg.daily_schedule.insert(360, "morning".into());
+        cfg.daily_schedule.insert(1200, "night".into());
+        assert_eq!(cfg.scheduled_wallpaper(0), Some((1200, "night")));
+        assert_eq!(cfg.scheduled_wallpaper(360), Some((360, "morning")));
+        assert_eq!(cfg.scheduled_wallpaper(1199), Some((360, "morning")));
+        assert_eq!(cfg.scheduled_wallpaper(1440), None);
     }
 }

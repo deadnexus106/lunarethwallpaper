@@ -1,0 +1,34 @@
+name: Submit a wallpaper
+description: Suggest an openly licensed, silent video for Discover.
+title: "[Wallpaper] "
+body:
+  - type: input
+    id: title
+    attributes:
+      label: Wallpaper title
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Wikimedia Commons file page
+      placeholder: https://commons.wikimedia.org/wiki/File:...
+    validations:
+      required: true
+  - type: input
+    id: creator
+    attributes:
+      label: Creator and license
+    validations:
+      required: true
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Submission requirements
+      options:
+        - label: The source is a silent WebM, openly licensed or in the public domain, with no protected music or unlicensed material.
+          required: true
+        - label: The submission is appropriate for all ages and contains no personal information.
+          required: true
+        - label: I understand a maintainer must review this submission before it appears in Discover.
+          required: true

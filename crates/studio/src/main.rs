@@ -468,6 +468,7 @@ enum Dialog {
         title: String,
     },
     ResetPreferences,
+    RestoreBackup(PathBuf),
 }
 
 #[derive(Clone)]
@@ -519,6 +520,9 @@ struct Studio {
     pause_apps_input: Option<String>,
     video_editor: Option<(String, lunareth_shared::VideoPreferences)>,
     playlist_name: String,
+    schedule_hour: u16,
+    schedule_minute: u16,
+    schedule_wallpaper: String,
     studio_memory: Option<(f64, f64)>,
     studio_memory_checked: Option<Instant>,
     last_cache_cleanup: Instant,
@@ -575,6 +579,9 @@ impl Studio {
             pause_apps_input: None,
             video_editor: None,
             playlist_name: String::new(),
+            schedule_hour: 8,
+            schedule_minute: 0,
+            schedule_wallpaper: String::new(),
             studio_memory: None,
             studio_memory_checked: None,
             last_cache_cleanup: Instant::now(),

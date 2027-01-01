@@ -31,3 +31,18 @@ Discord-supplied executables are used.
 Releases are not currently Authenticode-signed. A source review, matching hash,
 or successful CI run is not a substitute for malware analysis. A trusted
 publisher signature is a future distribution improvement.
+
+## Release review gate
+
+A version tag builds a new candidate and creates a draft release, not a
+published update. The draft contains the installer, checksum and build manifest.
+The matching Actions run contains separately reviewable Studio and daemon
+executables. CI checks that the installer hash, source revision and run ID
+match the manifest. It refuses to overwrite assets of an existing release.
+
+Before publishing the draft, verify the exact candidate's three executable
+hashes against its build manifest, complete runtime and upgrade checks, and
+resolve any antivirus findings through the detecting vendors. Earlier build
+verdicts do not establish the safety of a newly compiled candidate. Do not
+publish unreviewed assets or replace previously reviewed assets. The automatic
+updater will only see the release after a maintainer deliberately publishes it.

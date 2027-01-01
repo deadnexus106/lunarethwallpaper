@@ -21,8 +21,8 @@
 - Hardware-assisted video playback through Windows Media Foundation; supported codecs depend on Windows.
 - WGSL shader wallpapers, per-display assignment and spanning; non-destructive per-video speed, fit, zoom and crop controls.
 - Searchable local wallpaper library, favorites, thumbnails and optional hover previews.
-- Discover 10 openly licensed Wikimedia Commons wallpapers with automatically preloaded thumbnails and low-resolution hover animations, plus direct full-resolution library imports; curated publisher links for MoeWalls, MyLiveWallpapers and WallpaperWaifu remain available. Downloaded videos live in Lunareth’s app-data directory. No scraping or third-party executable installation.
-- Timed rotation, shuffle, reusable named playlists and a selectable rotation playlist.
+- Discover an independently refreshed catalog of openly licensed, silent Wikimedia Commons wallpapers, with automatic thumbnails, hover animations and direct, verified full-resolution imports; curated publisher links for MoeWalls, MyLiveWallpapers and WallpaperWaifu remain available. Downloaded videos live in Lunareth’s app-data directory. No scraping or third-party executable installation.
+- Timed rotation, shuffle, reusable named playlists and daily local-time schedules.
 - Startup, fullscreen, Battery Saver and exact foreground executable pause rules.
 - CPU, GPU, daemon and Studio working set/private commit, peak daemon private commit, and adaptive FPS diagnostic readings.
 
@@ -44,6 +44,8 @@ Windows 10 (1809+) or Windows 11, x64. Video requires compatible Media Foundatio
 ### Updating without losing your library
 
 Install a new version **over the existing installation**, without uninstalling first. The AppId and data location remain unchanged. Settings are written atomically and Setup backs up existing configuration under `%APPDATA%\Lunareth\update-backups`. A last-known-good `config.json.bak` is also retained.
+
+In Settings → Library data, export or restore a configuration JSON backup. This contains settings and original media paths, not media bytes; keep it private and retain a separate copy of your videos. Restoring validates referenced files and retains the prior configuration.
 
 Original media remains at its existing path; do not delete or move it when updating. The old HLSL migration snapshot remains available, but HLSL playback is no longer supported.
 
@@ -96,11 +98,15 @@ To package, install Inno Setup 6 or 7 and run:
 .\installer\build.ps1
 ```
 
-The installer is written to `dist\Lunareth-Setup.exe`. CI runs Windows checks, packaging and install/upgrade/uninstall smoke checks; a version tag publishes a GitHub Release and checksum.
+The installer is written to `dist\Lunareth-Setup.exe`. CI runs Windows checks, packaging and install/upgrade/uninstall smoke checks; a version tag prepares a draft GitHub Release with checksum and build manifest. A maintainer publishes only after reviewing the exact candidate and completing the [security release gate](SECURITY.md#release-review-gate).
+
+### Discover catalog and submissions
+
+The app refreshes [catalog/wallpapers.json](catalog/wallpapers.json) from this repository's main branch when Discover opens (at most once every 15 minutes automatically). A validated last-good or bundled catalog is used offline. The manifest is data-only, accepts at most 48 entries, and can be updated independently of the app. See [catalog contribution rules](catalog/README.md) and the [submission form](https://github.com/deadnexus106/lunarethwallpaper/issues/new?template=wallpaper-submission.yml).
 
 ### Testing and contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [v0.1.9 validation notes](UPDATE-0.1.9.md). Keep the daemon independent, validate a candidate wallpaper before replacing playback, preserve configuration compatibility and measure performance before claiming improvements.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [v0.2.0 validation notes](UPDATE-0.2.0.md). Keep the daemon independent, validate a candidate wallpaper before replacing playback, preserve configuration compatibility and measure performance before claiming improvements.
 
 ### License and attribution
 

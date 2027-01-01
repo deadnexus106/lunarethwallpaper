@@ -1199,6 +1199,7 @@ impl Studio {
                 self.settings_pausing(&mut cols[1]);
                 self.settings_updates(&mut cols[0]);
                 self.settings_rotation(&mut cols[1]);
+                self.settings_schedule(&mut cols[1]);
                 self.settings_shader(&mut cols[1]);
                 self.settings_about(&mut cols[0]);
                 self.settings_shortcuts(&mut cols[1]);
@@ -1210,6 +1211,7 @@ impl Studio {
             self.settings_performance(ui);
             self.settings_pausing(ui);
             self.settings_rotation(ui);
+            self.settings_schedule(ui);
             self.settings_shader(ui);
             self.settings_shortcuts(ui);
             self.settings_about(ui);
@@ -1572,6 +1574,38 @@ impl Studio {
         });
     }
 
+    fn settings_schedule(&mut self, ui: &mut Ui) {
+        group(ui, "Daily wallpaper schedule", Some("clock"), None, |ui| {
+            ui.label(RichText::new("Uses your PC's local time. A schedule takes priority over interval rotation; manual pause still applies.").color(MUTED).size(11.0));
+            let mut schedule = self.snapshot.config.daily_schedule.clone();
+            let original = schedule.clone();
+            let items: Vec<_> = self.snapshot.config.library.iter().map(|item| (item.id.clone(), item.title.clone())).collect();
+            if !items.iter().any(|(id, _)| *id == self.schedule_wallpaper) {
+                self.schedule_wallpaper = items.first().map(|(id, _)| id.clone()).unwrap_or_default();
+            }
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut self.schedule_hour).range(0..=23).suffix(" h"));
+                ui.add(egui::DragValue::new(&mut self.schedule_minute).range(0..=59).suffix(" min"));
+            });
+            ComboBox::from_id_salt("daily-wallpaper").selected_text(items.iter().find(|(id, _)| *id == self.schedule_wallpaper).map_or("Select wallpaper", |(_, title)| title.as_str())).show_ui(ui, |ui| {
+                for (id, title) in &items { ui.selectable_value(&mut self.schedule_wallpaper, id.clone(), title); }
+            });
+            let minute = self.schedule_hour * 60 + self.schedule_minute;
+            if ui.add_enabled(!self.schedule_wallpaper.is_empty() && (schedule.len() < 24 || schedule.contains_key(&minute)), egui::Button::new("Set time")).clicked() {
+                schedule.insert(minute, self.schedule_wallpaper.clone());
+            }
+            for (minute, id) in original.iter() {
+                let label = items.iter().find(|(key, _)| key == id).map_or("Unavailable", |(_, title)| title.as_str());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("{:02}:{:02} · {label}", minute / 60, minute % 60));
+                    if ui.small_button("Remove").clicked() { schedule.remove(minute); }
+                });
+            }
+            if !schedule.is_empty() && ui.small_button("Clear schedule").clicked() { schedule.clear(); }
+            if schedule != original { self.command(Command::SetSchedule(schedule)); }
+        });
+    }
+
     fn settings_shader(&mut self, ui: &mut Ui) {
         group(ui, "Shader Playback", Some("shaders"), None, |ui| {
             let mut speed = self.speed;
@@ -1709,6 +1743,20 @@ impl Studio {
     fn settings_reset(&mut self, ui: &mut Ui) {
         group(ui, "Library data", Some("folder_open"), None, |ui| {
             ui.label(RichText::new("Settings and backups are stored outside the installation folder. Keep original wallpaper files in a permanent location.").size(12.0).color(MUTED));
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(self.connected, egui::Button::new("Export configuration")).clicked()
+                    && let Some(path) = rfd::FileDialog::new().add_filter("Lunareth backup", &["json"]).set_file_name("lunareth-backup.json").save_file()
+                {
+                    match self.snapshot.config.export_backup(&path) {
+                        Ok(()) => self.notice = Some(("Configuration exported".into(), false, Instant::now())),
+                        Err(error) => self.external_error(error.to_string()),
+                    }
+                }
+                if ui.add_enabled(self.connected, egui::Button::new("Restore configuration…")).clicked()
+                    && let Some(path) = rfd::FileDialog::new().add_filter("Lunareth backup", &["json"]).pick_file()
+                { self.dialog = Some(Dialog::RestoreBackup(path)); }
+            });
+            ui.label(RichText::new("Configuration backups contain library paths and settings, not the video files; keep them private.").color(MUTED).size(11.0));
             if ui.button("Open data and backups").clicked() {
                 self.open_folder(config_dir());
             }
@@ -1783,6 +1831,7 @@ impl Studio {
                 "Remove Wallpaper",
                 "The original file stays on your disk.",
             ),
+            Dialog::RestoreBackup(_) => ("folder_open", "Restore Configuration", "Replace settings and library references from this backup."),
             Dialog::ResetPreferences => (
                 "reset",
                 "Reset Preferences",
@@ -1895,6 +1944,12 @@ impl Studio {
                                 if remove {
                                     confirmed = Some(Command::Remove(id.clone()));
                                 }
+                            }
+                            Dialog::RestoreBackup(path) => {
+                                ui.label(RichText::new("The current configuration will be backed up. Original media files are never deleted. All referenced media must still exist.").color(SOFT));
+                                let (cancel, restore) = dialog_buttons(ui, inner_w, "Restore", Tone::Danger);
+                                if cancel { close = true; }
+                                if restore { confirmed = Some(Command::RestoreBackup(path.clone())); }
                             }
                             Dialog::ResetPreferences => {
                                 ui.label(

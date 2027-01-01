@@ -2,106 +2,8 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, ScrollArea, TextEdit, Ui, pos2};
 
 use crate::{Studio, open_url, style};
-use lunareth_shared::{Command, Kind, PerformanceProfile, Wallpaper};
+use lunareth_shared::{Command, Kind, PerformanceProfile, Wallpaper, gallery::{Catalog, CatalogItem}};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}, mpsc}, thread};
-
-struct NativeListing {
-    title: &'static str,
-    category: &'static str,
-    creator: &'static str,
-    license: &'static str,
-    license_url: &'static str,
-    source: &'static str,
-    url: &'static str,
-    filename: &'static str,
-    size: u64,
-    sha1: &'static str,
-    width: u32,
-    height: u32,
-}
-
-const NATIVE: &[NativeListing] = &[
-    NativeListing {
-        title: "Moonlit Clouds", category: "Space / Nature", creator: "Johann Mynhardt",
-        license: "CC BY 3.0", license_url: "https://creativecommons.org/licenses/by/3.0/",
-        source: "https://commons.wikimedia.org/wiki/File:Clouds_over_full_moon_at_night_(Free_HD_stock_video).webm",
-        url: "https://upload.wikimedia.org/wikipedia/commons/2/29/Clouds_over_full_moon_at_night_(Free_HD_stock_video).webm",
-        filename: "Moonlit Clouds.webm", size: 1564461, sha1: "6bfc959f033d028a66891d5b8507c84966cde27e",
-        width: 1280, height: 720,
-    },
-    NativeListing {
-        title: "Earth Rotation", category: "Space", creator: "NASA / GSFC",
-        license: "Public domain (US)", license_url: "https://www.nasa.gov/nasa-brand-center/images-and-media/",
-        source: "https://commons.wikimedia.org/wiki/File:DSCOVR_EPIC_Earth_Rotation.webm",
-        url: "https://upload.wikimedia.org/wikipedia/commons/9/94/DSCOVR_EPIC_Earth_Rotation.webm",
-        filename: "Earth Rotation.webm", size: 6272734, sha1: "1ad8f3afa5077defa1faee41e66dfe1c77478a66",
-        width: 1080, height: 1080,
-    },
-    NativeListing {
-        title: "Flight over Clouds", category: "Nature / Landscape", creator: "L. Shyamal",
-        license: "CC0", license_url: "https://creativecommons.org/publicdomain/zero/1.0/",
-        source: "https://commons.wikimedia.org/wiki/File:Flight_over_clouds.webm",
-        url: "https://upload.wikimedia.org/wikipedia/commons/2/2d/Flight_over_clouds.webm",
-        filename: "Flight over Clouds.webm", size: 6232161, sha1: "1842a7d21ee5e8f26d7bc75a61bf620c67a136dd",
-        width: 1080, height: 1920,
-    },
-    NativeListing {
-        title: "Misty River", category: "Nature / Landscape", creator: "Digitura",
-        license: "CC0", license_url: "https://creativecommons.org/publicdomain/zero/1.0/",
-        source: "https://commons.wikimedia.org/wiki/File:Misty_river_47_seconds.webm",
-        url: "https://upload.wikimedia.org/wikipedia/commons/9/9e/Misty_river_47_seconds.webm",
-        filename: "Misty River.webm", size: 62533497, sha1: "a79dc0c67931fbd8589ec394f21ad65d14d83a20",
-        width: 1920, height: 1080,
-    },
-    NativeListing {
-        title: "Earth Flyover", category: "Space / Landscape", creator: "NASA / Nick Hague",
-        license: "Public domain (US)", license_url: "https://www.nasa.gov/nasa-brand-center/images-and-media/",
-        source: "https://commons.wikimedia.org/wiki/File:Time-lapse_Earth_Flyover_from_NASA_Astronaut_in_Space.webm",
-        url: "https://upload.wikimedia.org/wikipedia/commons/2/24/Time-lapse_Earth_Flyover_from_NASA_Astronaut_in_Space.webm",
-        filename: "Earth Flyover.webm", size: 12499995, sha1: "afbe301c42f3cce2f97c5b64080dec415d5eb140",
-        width: 1920, height: 1080,
-    },
-    NativeListing {
-        title: "Mountain Sunrise", category: "Nature / Landscape", creator: "Shenandoah NPS / N. Lewis",
-        license: "CC BY 2.0", license_url: "https://creativecommons.org/licenses/by/2.0/",
-        source: "https://commons.wikimedia.org/wiki/File:Sunrise_Timelapse_(30174294051).webm",
-        url: "https://upload.wikimedia.org/wikipedia/commons/f/f1/Sunrise_Timelapse_(30174294051).webm",
-        filename: "Mountain Sunrise.webm", size: 7046837, sha1: "3d9bfd2f8720774be3b4da75e52cfd7b4ac0cabd",
-        width: 1920, height: 1080,
-    },
-    NativeListing {
-        title: "Golden Sunset", category: "Nature / Landscape", creator: "John Fowler",
-        license: "CC BY 2.0", license_url: "https://creativecommons.org/licenses/by/2.0/",
-        source: "https://commons.wikimedia.org/wiki/File:Sunset_6-18-2017_1080p.webm",
-        url: "https://upload.wikimedia.org/wikipedia/commons/e/ef/Sunset_6-18-2017_1080p.webm",
-        filename: "Golden Sunset.webm", size: 5571541, sha1: "9cd101ec6b0bee54d890bc15e98815f82095b4ad",
-        width: 1920, height: 1080,
-    },
-    NativeListing {
-        title: "Clouds over Mount Wilson", category: "Nature / Landscape", creator: "Tom Hawkins",
-        license: "CC BY-SA 3.0", license_url: "https://creativecommons.org/licenses/by-sa/3.0/",
-        source: "https://commons.wikimedia.org/wiki/File:Angeles_National_Forest_from_Mount_Wilson.webm",
-        url: "https://upload.wikimedia.org/wikipedia/commons/2/20/Angeles_National_Forest_from_Mount_Wilson.webm",
-        filename: "Clouds over Mount Wilson.webm", size: 3668183, sha1: "d85c36f89249878dd9b4611078b399b4c825351d",
-        width: 1280, height: 720,
-    },
-    NativeListing {
-        title: "Sunset in 4K", category: "Nature / Landscape", creator: "Cayobo",
-        license: "CC BY 2.0", license_url: "https://creativecommons.org/licenses/by/2.0/",
-        source: "https://commons.wikimedia.org/wiki/File:Gopro_Sunset.webm",
-        url: "https://upload.wikimedia.org/wikipedia/commons/7/71/Gopro_Sunset.webm",
-        filename: "Sunset in 4K.webm", size: 49561424, sha1: "8fdeda084f943cfe0a302be98d1d03aa267664cb",
-        width: 3840, height: 2160,
-    },
-    NativeListing {
-        title: "Starfield Timelapse", category: "Space / Nature", creator: "Martin Bernardi",
-        license: "CC BY-SA 4.0", license_url: "https://creativecommons.org/licenses/by-sa/4.0/",
-        source: "https://commons.wikimedia.org/wiki/File:Astrophotography_Timelapse.webm",
-        url: "https://upload.wikimedia.org/wikipedia/commons/0/05/Astrophotography_Timelapse.webm",
-        filename: "Starfield Timelapse.webm", size: 55269674, sha1: "78b0c0d5712c8b3d9f21083a63e810d83ecce0d0",
-        width: 1920, height: 1284,
-    },
-];
 
 struct DownloadJob {
     index: usize,
@@ -112,6 +14,13 @@ struct DownloadJob {
 
 #[derive(Default)]
 pub(super) struct Gallery {
+    listings: Vec<CatalogItem>,
+    initialized: bool,
+    refresh_at: Option<std::time::Instant>,
+    catalog_job: Option<mpsc::Receiver<anyhow::Result<Catalog>>>,
+    pending_catalog: Option<Catalog>,
+    catalog_online: bool,
+    catalog_error: bool,
     thumbnails: HashMap<usize, Option<egui::TextureHandle>>,
     previews: HashMap<usize, Option<tempfile::TempPath>>,
     thumbnail_job: Option<PreloadJob<egui::ColorImage>>,
@@ -146,6 +55,47 @@ fn decode_thumbnail(bytes: Vec<u8>) -> anyhow::Result<egui::ColorImage> {
 }
 
 impl Gallery {
+    fn refresh(&mut self, ctx: &egui::Context) {
+        if self.catalog_job.is_some() || self.pending_catalog.is_some() { return; }
+        self.refresh_at = Some(std::time::Instant::now());
+        let (tx, rx) = mpsc::channel();
+        self.catalog_job = Some(rx);
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(lunareth_shared::gallery::fetch_catalog());
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_catalog(&mut self) -> Option<Catalog> {
+        if !self.initialized {
+            self.initialized = true;
+            let initial = lunareth_shared::gallery::cached_catalog().or_else(|_| Catalog::bundled());
+            if let Ok(catalog) = initial { self.listings = catalog.wallpapers; }
+        }
+        if let Some(job) = &self.catalog_job {
+            match job.try_recv() {
+                Ok(Ok(catalog)) => {
+                    self.catalog_online = true;
+                    self.catalog_error = false;
+                    self.pending_catalog = Some(catalog);
+                    self.catalog_job = None;
+                }
+                Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => {
+                    self.catalog_error = true;
+                    self.catalog_online = false;
+                    self.catalog_job = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        // Index-keyed jobs must finish before the catalog can change.
+        if self.job.is_none() && self.preview_job.is_none() && self.thumbnail_job.is_none() {
+            return self.pending_catalog.take();
+        }
+        None
+    }
+
     fn poll_preloads(&mut self, ctx: &egui::Context) {
         if let Some((index, image)) = poll_preload(&mut self.thumbnail_job) {
             self.thumbnails.insert(index, image.map(|image| ctx.load_texture(
@@ -158,13 +108,15 @@ impl Gallery {
     }
 
     fn preload(&mut self, index: usize, motion: bool, ctx: &egui::Context) {
-        let item = &NATIVE[index];
+        if self.pending_catalog.is_some() { return; }
+        let Some(item) = self.listings.get(index).cloned() else { return; };
         if !self.thumbnails.contains_key(&index) && self.thumbnail_job.is_none() {
             let (tx, received) = mpsc::channel();
             let ctx = ctx.clone();
             self.thumbnail_job = Some(PreloadJob { index, received });
+            let url = item.url.clone();
             thread::spawn(move || {
-                let _ = tx.send(lunareth_shared::gallery::thumbnail(item.url).and_then(decode_thumbnail));
+                let _ = tx.send(lunareth_shared::gallery::thumbnail(&url).and_then(decode_thumbnail));
                 ctx.request_repaint();
             });
         }
@@ -173,7 +125,7 @@ impl Gallery {
             let ctx = ctx.clone();
             self.preview_job = Some(PreloadJob { index, received });
             thread::spawn(move || {
-                let _ = tx.send(lunareth_shared::gallery::preview(item.url));
+                let _ = tx.send(lunareth_shared::gallery::preview(&item.url));
                 ctx.request_repaint();
             });
         }
@@ -182,8 +134,8 @@ impl Gallery {
 
 impl Studio {
     fn begin_gallery(&mut self, index: usize, ctx: &egui::Context) {
-        if self.gallery.job.is_some() { return; }
-        let item = &NATIVE[index];
+        if self.gallery.job.is_some() || self.gallery.pending_catalog.is_some() { return; }
+        let Some(item) = self.gallery.listings.get(index).cloned() else { return; };
         self.gallery.error = None;
         let (tx, received) = mpsc::channel();
         let bytes = Arc::new(AtomicU64::new(0));
@@ -192,7 +144,7 @@ impl Studio {
         let cancellation = cancelled.clone();
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let result = lunareth_shared::gallery::download(item.url, item.filename, item.size, item.sha1, |done| {
+            let result = lunareth_shared::gallery::download(&item.url, &item.filename, item.size, &item.sha1, |done| {
                 anyhow::ensure!(!cancellation.load(Ordering::Relaxed), "Download cancelled");
                 progress.store(done, Ordering::Relaxed);
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -227,10 +179,10 @@ impl Studio {
     }
 
     fn native_card(&mut self, ui: &mut Ui, index: usize) {
-        let item = &NATIVE[index];
+        let Some(item) = self.gallery.listings.get(index).cloned() else { return; };
         let added = self.snapshot.config.library.iter().any(|wall| {
             wall.path.as_ref().and_then(|p| p.parent()).and_then(|p| p.file_name()).is_some_and(|name| name == "discover-media")
-                && wall.path.as_ref().and_then(|p| p.file_name()).is_some_and(|name| name == item.filename)
+                && wall.path.as_ref().and_then(|p| p.file_name()).is_some_and(|name| name == item.filename.as_str())
         });
         egui::Frame::new()
             .fill(egui::Color32::from_rgb(31, 34, 40))
@@ -254,7 +206,7 @@ impl Studio {
                         let animated = motion && hover.hovered() &&
                             self.gallery.previews.get(&index).and_then(Option::as_ref).is_some_and(|path| {
                                 let wallpaper = Wallpaper {
-                                    id: format!("discover-preview-{index}"), title: item.title.into(), kind: Kind::Webm,
+                                    id: format!("discover-preview-{index}"), title: item.title.clone(), kind: Kind::Webm,
                                     path: Some(path.to_path_buf()), favorite: false, width: item.width, height: item.height,
                                     fps: None, thumbnail: None,
                                 };
@@ -271,14 +223,14 @@ impl Studio {
                         }
                     }
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(item.title).size(16.0).strong());
+                        ui.label(RichText::new(&item.title).size(16.0).strong());
                         ui.label(RichText::new(format!("{} × {} · {:.1} MiB", item.width, item.height, item.size as f64 / 1_048_576.0)).size(12.0).color(style::MUTED));
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(item.creator).color(style::MUTED).size(12.0));
-                            if ui.link(item.license).clicked() { let _ = open_url(item.license_url); }
-                            if ui.link("Source").clicked() { let _ = open_url(item.source); }
+                            ui.label(RichText::new(&item.creator).color(style::MUTED).size(12.0));
+                            if ui.link(&item.license).clicked() { let _ = open_url(&item.license_url); }
+                            if ui.link("Source").clicked() { let _ = open_url(&item.source); }
                         });
-                        let busy = self.gallery.job.is_some();
+                        let busy = self.gallery.job.is_some() || self.gallery.pending_catalog.is_some();
                         if ui.add_enabled(!busy && !added && self.connected && !self.importing, egui::Button::new(if added { "In library" } else { "Add to library" })).clicked() {
                             self.begin_gallery(index, ui.ctx());
                         }
@@ -342,6 +294,18 @@ const LISTINGS: &[Listing] = &[
 impl Studio {
     pub(super) fn discover(&mut self, ui: &mut Ui, bounds: Rect) {
         self.gallery.poll_preloads(ui.ctx());
+        if let Some(catalog) = self.gallery.poll_catalog()
+            && catalog.wallpapers != self.gallery.listings
+        {
+            if let Some(live) = &mut self.live { live.clear(); }
+            self.gallery.thumbnails.clear();
+            self.gallery.previews.clear();
+            self.gallery.error = None;
+            self.gallery.listings = catalog.wallpapers;
+        }
+        if self.gallery.refresh_at.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(15 * 60)) {
+            self.gallery.refresh(ui.ctx());
+        }
         let area = Rect::from_min_max(pos2(bounds.left(), bounds.top() + 64.0), bounds.max);
         let mut body = style::child(ui, area, "discover-list");
         body.set_min_width(area.width());
@@ -380,6 +344,16 @@ impl Studio {
             }
         });
         body.label(RichText::new("Previews load automatically as you browse. Hover to animate; add to download the original. Eco mode shows stills only.").color(style::MUTED).size(12.0));
+        body.horizontal_wrapped(|ui| {
+            let busy = self.gallery.catalog_job.is_some() || self.gallery.pending_catalog.is_some();
+            let label = if busy { "Refreshing catalog…" } else if self.gallery.catalog_online { "Online catalog" }
+                else if self.gallery.catalog_error { "Offline · local catalog" } else { "Local catalog" };
+            ui.label(RichText::new(label).size(12.0).color(style::MUTED));
+            if ui.add_enabled(!busy, egui::Button::new("Refresh")).clicked() { self.gallery.refresh(ui.ctx()); }
+            if ui.link("Submit a wallpaper").clicked() {
+                let _ = open_url("https://github.com/deadnexus106/lunarethwallpaper/issues/new?template=wallpaper-submission.yml");
+            }
+        });
         body.separator();
         let query = self.discover_search.trim().to_lowercase();
         let matches: Vec<_> = LISTINGS.iter().filter(|entry| {
@@ -388,7 +362,7 @@ impl Studio {
                 && format!("{} {} {} {}", entry.title, entry.category, entry.resolution, SOURCES[entry.source].0)
                     .to_lowercase().contains(&query)
         }).collect();
-        let native: Vec<usize> = NATIVE.iter().enumerate().filter(|(_, item)| {
+        let native: Vec<usize> = self.gallery.listings.iter().enumerate().filter(|(_, item)| {
             (self.discover_source == 0 || self.discover_source == 4)
                 && (self.discover_category == 0 || item.category.contains(CATEGORIES[self.discover_category]))
                 && format!("{} {} {} Wikimedia Commons", item.title, item.category, item.creator).to_lowercase().contains(&query)
@@ -467,15 +441,16 @@ mod tests {
 
     #[test]
     fn native_catalog_has_pinned_licensed_media() {
-        assert!(NATIVE.len() >= 10);
+        let catalog = Catalog::bundled().unwrap();
+        assert!(catalog.wallpapers.len() >= 10);
         let mut filenames = std::collections::HashSet::new();
-        for item in NATIVE {
+        for item in &catalog.wallpapers {
             assert!(item.url.starts_with("https://upload.wikimedia.org/wikipedia/commons/"));
             assert!(item.source.starts_with("https://commons.wikimedia.org/wiki/File:"));
             assert!(item.url.ends_with(".webm") && item.filename.ends_with(".webm"));
             assert!(item.size > 0 && item.size <= 80 * 1024 * 1024);
             assert!(item.sha1.len() == 40 && item.sha1.bytes().all(|b| b.is_ascii_hexdigit()));
-            assert!(filenames.insert(item.filename));
+            assert!(filenames.insert(&item.filename));
             assert!(!item.creator.is_empty() && !item.license.is_empty());
         }
     }
