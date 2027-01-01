@@ -516,6 +516,10 @@ struct Studio {
     discover_source: usize,
     discover_category: usize,
     gallery: discover::Gallery,
+    pause_apps_input: Option<String>,
+    studio_memory: Option<(f64, f64)>,
+    studio_memory_checked: Option<Instant>,
+    last_cache_cleanup: Instant,
     focus_search: bool,
     selected: String,
     target: String,
@@ -566,6 +570,10 @@ impl Studio {
             discover_source: 0,
             discover_category: 0,
             gallery: discover::Gallery::default(),
+            pause_apps_input: None,
+            studio_memory: None,
+            studio_memory_checked: None,
+            last_cache_cleanup: Instant::now(),
             focus_search: false,
             selected: config.current.clone(),
             target: String::new(),
@@ -796,7 +804,7 @@ impl Studio {
         ui.painter()
             .rect_filled(r, radius, Color32::from_rgb(23, 25, 30));
         // Do not canonicalize/stat every thumbnail on every animation frame.
-        let recheck = self.previews.get(&item.id).is_none_or(|entry| {
+        let recheck = (item.thumbnail.is_some() || self.previews.contains_key(&item.id)) && self.previews.get(&item.id).is_none_or(|entry| {
             entry.checked.elapsed() >= Duration::from_secs(3)
         });
         if recheck {
@@ -821,7 +829,7 @@ impl Studio {
                 if let Some((path, stamp)) = thumb
                     && let Ok(bytes) = fs::read(&path)
                 {
-                    if self.previews.len() >= 48
+                    while (self.previews.len() >= 32 || self.previews.values().map(|entry| entry.bytes.len()).sum::<usize>() + bytes.len() > 12 * 1024 * 1024)
                         && let Some(id) = self.previews.iter()
                             .min_by_key(|(_, entry)| entry.last_used)
                             .map(|(id, _)| id.clone())
@@ -1346,6 +1354,18 @@ impl eframe::App for Studio {
         self.receive(ctx, ctx.input(|i| i.pointer.any_down()));
         self.handle_shortcuts(ctx);
         self.poll_gallery();
+        if self.last_cache_cleanup.elapsed() >= Duration::from_secs(10) {
+            self.last_cache_cleanup = Instant::now();
+            self.previews.retain(|_, entry| {
+                let keep = entry.last_used.elapsed() < Duration::from_secs(60);
+                if !keep { ctx.forget_image(&entry.uri); }
+                keep
+            });
+        }
+        if self.page == Page::Settings && self.studio_memory_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(2)) {
+            self.studio_memory = lunareth_shared::process_memory_mib();
+            self.studio_memory_checked = Some(Instant::now());
+        }
         while let Ok(event) = self.update_events.try_recv() {
             match event {
                 UpdateEvent::Checking => {

@@ -1375,6 +1375,13 @@ impl Studio {
             let fmt = |v: Option<f64>| v.map_or("Unavailable".into(), |v| format!("{v:.1} MiB"));
             ui.label(format!("Daemon working set: {}", fmt(t.ram_mb)));
             ui.label(format!("Daemon private commit: {}", fmt(t.private_mb)));
+            ui.label(format!("Daemon peak private commit this session: {}", fmt(t.peak_private_mb)));
+            if let Some((working, private)) = self.studio_memory {
+                ui.label(format!("Studio working set: {working:.1} MiB · Private commit: {private:.1} MiB"));
+            }
+            if let Some(scale) = t.adaptive_scale {
+                ui.label(format!("Adaptive frame-rate multiplier: {:.0}%", scale * 100.0));
+            }
             ui.label(RichText::new("Private commit helps diagnose sustained memory growth; Windows may cache resident pages.").color(MUTED).size(11.0));
             let trim = self.snapshot.config.auto_trim_memory;
             if setting_row(ui, "Automatic RAM relief", Some("Trim Lunareth’s own working set above 100 MiB, at most once every two minutes."), trim) {
@@ -1405,6 +1412,21 @@ impl Studio {
             ) {
                 self.command(Command::SetBatteryPause(!battery));
             }
+            ui.separator();
+            ui.label("Pause for specific apps");
+            let input = self.pause_apps_input.get_or_insert_with(|| self.snapshot.config.pause_apps.join(", "));
+            ui.add(TextEdit::singleline(input).hint_text("game.exe, editor.exe"));
+            ui.horizontal(|ui| {
+                if ui.button("Save rules").clicked() {
+                    let apps = lunareth_shared::normalize_pause_apps(self.pause_apps_input.take().unwrap_or_default().split(',').map(str::to_owned).collect());
+                    self.command(Command::SetPauseApps(apps));
+                }
+                if ui.button("Clear rules").clicked() {
+                    self.pause_apps_input = None;
+                    self.command(Command::SetPauseApps(Vec::new()));
+                }
+            });
+            ui.label(RichText::new("Playback pauses only when an exact listed executable is in the foreground.").size(11.0).color(MUTED));
         });
     }
 

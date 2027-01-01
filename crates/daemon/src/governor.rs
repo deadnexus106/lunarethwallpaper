@@ -61,6 +61,7 @@ pub struct Governor {
     pub fullscreen: bool,
     /// True while battery state is holding the wallpaper.
     pub battery: bool,
+    pub app_rule: bool,
 }
 
 impl Default for Governor {
@@ -77,6 +78,7 @@ impl Governor {
             last_hold_check: None,
             fullscreen: false,
             battery: false,
+            app_rule: false,
         }
     }
 
@@ -87,7 +89,7 @@ impl Governor {
 
     /// Watch GPU load and present cost; step the frame rate down under
     /// pressure and back up when the machine is idle.
-    pub fn feed(&mut self, gpu_busy: Option<f64>, frame_cost: Duration, frame_period: Duration) {
+    pub fn feed(&mut self, gpu_busy: Option<f64>, cpu_busy: Option<f64>, frame_cost: Duration, frame_period: Duration) {
         let Some(last) = self.last_adjust else {
             self.last_adjust = Some(Instant::now());
             return;
@@ -97,8 +99,8 @@ impl Governor {
         }
         // `gpu_busy` is this daemon's own GPU engine utilization; anything above
         // 45% for a background wallpaper is excessive.
-        let stressed = gpu_busy.is_some_and(|gpu| gpu > 45.0) || frame_cost > frame_period * 2;
-        let idle = gpu_busy.is_none_or(|gpu| gpu < 20.0) && frame_cost < frame_period;
+        let stressed = gpu_busy.is_some_and(|gpu| gpu > 45.0) || cpu_busy.is_some_and(|cpu| cpu > 20.0) || frame_cost > frame_period * 2;
+        let idle = gpu_busy.is_none_or(|gpu| gpu < 20.0) && cpu_busy.is_none_or(|cpu| cpu < 10.0) && frame_cost < frame_period;
         if stressed && self.scale > FLOOR {
             self.scale = (self.scale / 2.0).max(FLOOR);
             self.last_adjust = Some(Instant::now());
@@ -109,7 +111,7 @@ impl Governor {
     }
 
     /// Update and report the hold state (fullscreen app / battery saver).
-    pub fn should_hold(&mut self, pause_fullscreen: bool, pause_battery: bool) -> bool {
+    pub fn should_hold(&mut self, pause_fullscreen: bool, pause_battery: bool, pause_apps: &[String]) -> bool {
         let needs_poll = self
             .last_hold_check
             .is_none_or(|at| at.elapsed() >= HOLD_POLL_INTERVAL)
@@ -118,9 +120,11 @@ impl Governor {
         if needs_poll {
             self.fullscreen = pause_fullscreen && fullscreen_app_running();
             self.battery = pause_battery && battery_saver_on();
+            self.app_rule = !pause_apps.is_empty() && foreground_executable()
+                .is_some_and(|name| pause_apps.iter().any(|entry| name.eq_ignore_ascii_case(entry)));
             self.last_hold_check = Some(Instant::now());
         }
-        self.fullscreen || self.battery
+        self.fullscreen || self.battery || (!pause_apps.is_empty() && self.app_rule)
     }
 }
 
@@ -265,38 +269,33 @@ fn is_ignored_system_overlay(hwnd: HWND) -> bool {
     )
 }
 
-fn is_lunareth_window(hwnd: HWND) -> bool {
+fn executable_for_window(hwnd: HWND) -> Option<String> {
     let mut pid = 0u32;
-    // SAFETY: `pid` and `buf` are valid stack-allocated outputs for process inspection.
+    // SAFETY: Read-only lookup using stack-backed buffers; handle is closed before return.
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == 0 {
-            return false;
-        }
-        if pid == GetCurrentProcessId() {
-            return true;
-        }
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return false;
-        };
+        if pid == 0 { return None; }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 512];
         let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(
-            process,
-            PROCESS_NAME_WIN32,
-            PWSTR(buf.as_mut_ptr()),
-            &mut len,
-        )
-        .is_ok();
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
         let _ = CloseHandle(process);
-        if !ok || len == 0 {
-            return false;
-        }
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        path.rsplit(['\\', '/'])
-            .next()
-            .is_some_and(|name| name.eq_ignore_ascii_case("lunareth-studio.exe"))
+        if !ok || len == 0 { return None; }
+        String::from_utf16_lossy(&buf[..len as usize]).rsplit(['\\', '/']).next().map(str::to_owned)
     }
+}
+
+fn foreground_executable() -> Option<String> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() { return None; }
+    executable_for_window(hwnd)
+}
+
+fn is_lunareth_window(hwnd: HWND) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)); }
+    pid != 0 && (pid == unsafe { GetCurrentProcessId() } ||
+        executable_for_window(hwnd).is_some_and(|name| name.eq_ignore_ascii_case("lunareth-studio.exe")))
 }
 
 fn has_system_backdrop(hwnd: HWND) -> bool {

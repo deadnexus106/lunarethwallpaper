@@ -643,7 +643,10 @@ impl Daemon {
     }
 
     fn queue_proxy_jobs(&mut self, jobs: Vec<proxy::Job>) {
+        self.proxy_failed.retain(|_, until| *until > Instant::now());
         for job in jobs {
+            // Avoid building an unbounded proxy backlog when switching quickly.
+            if self.proxy_pending.len() >= 4 { break; }
             let cache = job.cache.clone();
             if let Some(retry_at) = self.proxy_failed.get(&cache) {
                 if Instant::now() < *retry_at {
@@ -768,7 +771,7 @@ impl Daemon {
         // battery policy says so — media engines park, GPU work drops to zero.
         let hold = self
             .governor
-            .should_hold(self.config.pause_fullscreen, self.config.pause_battery || self.config.performance == PerformanceProfile::Eco);
+            .should_hold(self.config.pause_fullscreen, self.config.pause_battery || self.config.performance == PerformanceProfile::Eco, &self.config.pause_apps);
         if hold {
             engine.hold_until(now + Duration::from_millis(500));
             for layer in &mut engine.layers {
@@ -793,9 +796,10 @@ impl Daemon {
         let started = Instant::now();
         let draw_result = engine.draw(now, &self.config, audio, self.governor.scale());
         let frame_period = engine.frame_period(&self.config, self.governor.scale());
-        let gpu = self.sampler.update().gpu;
+        let stats = self.sampler.update();
+        let (gpu, cpu) = (stats.gpu, stats.cpu);
         match draw_result {
-            Ok(true) => self.governor.feed(gpu, started.elapsed(), frame_period),
+            Ok(true) => self.governor.feed(gpu, cpu, started.elapsed(), frame_period),
             Ok(false) => {}
             Err(error) => {
                 let detail = format!("{error:#}");
@@ -844,12 +848,15 @@ impl Daemon {
     fn reply(&mut self, result: Result<Option<String>>) -> Reply {
         let mut telemetry = self.sampler.update().clone();
         telemetry.memory_trims = self.memory_trim.successful;
+        telemetry.adaptive_scale = Some(self.governor.scale());
         telemetry.status = if !self.config.has_selection(&self.display_list) {
             "No wallpaper selected"
         } else if self.config.paused {
             "Paused"
         } else if self.governor.fullscreen {
             "Paused for fullscreen app"
+        } else if self.governor.app_rule && !self.config.pause_apps.is_empty() {
+            "Paused for application rule"
         } else if self.governor.battery {
             "Paused for Battery Saver"
         } else if self.error.is_some() && self.engine.is_none() {
@@ -1082,6 +1089,10 @@ impl Daemon {
                 config.auto_trim_memory = value;
                 None
             }
+            Command::SetPauseApps(apps) => {
+                config.pause_apps = lunareth_shared::normalize_pause_apps(apps);
+                None
+            }
             Command::SetAutoUpdate(value) => {
                 config.auto_update = value;
                 None
@@ -1115,6 +1126,7 @@ impl Daemon {
                 config.hover_previews = defaults.hover_previews;
                 config.pause_fullscreen = defaults.pause_fullscreen;
                 config.pause_battery = defaults.pause_battery;
+                config.pause_apps.clear();
                 config.auto_update = defaults.auto_update;
                 config.auto_trim_memory = defaults.auto_trim_memory;
                 config.rotation_minutes = defaults.rotation_minutes;

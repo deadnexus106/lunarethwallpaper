@@ -1,5 +1,5 @@
 #define AppName "Lunareth"
-#define AppVersion "0.1.7"
+#define AppVersion "0.1.8"
 #define AppPublisher "Lunareth"
 
 [Setup]
